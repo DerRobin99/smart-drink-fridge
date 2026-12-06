@@ -49,8 +49,13 @@ def scanner_diagnostics_page():
         <script>
         const labels={{ labels|tojson }};
         async function refreshScanner(){const response=await fetch('/api/scanner-diagnostics');if(!response.ok)return;const s=await response.json();
-          const values=[[labels.fps,s.fps||0],[labels.decode,s.last_decode_ms==null?'—':s.last_decode_ms+' ms'],[labels.barcodes,(s.detected_barcodes||[]).join(', ')||'—'],[labels.success,s.last_success_at_text||'—'],[labels.error,s.last_error||'—']];
-          document.getElementById('scanner-stats').innerHTML=values.map(v=>`<div class="stat"><strong>${v[0]}</strong><div class="stat-zahl" style="font-size:1.15rem">${v[1]}</div></div>`).join('');}
+          const values=[[labels.fps,s.fps||0],[labels.decode,s.last_decode_ms==null?'—':s.last_decode_ms+' ms'],[labels.barcodes,(s.detected_barcodes||[]).join(', ')||'—'],[labels.success,s.last_success_at_text||'—'],[labels.error,s.last_error||'—'],['Offline / Review',s.offline_review_count||0]];
+          document.getElementById('scanner-stats').replaceChildren(...values.map(([label,value])=>{
+            const card=document.createElement('div'); card.className='stat';
+            const title=document.createElement('strong'); title.textContent=label;
+            const content=document.createElement('div'); content.className='stat-zahl'; content.textContent=value;
+            card.append(title,content); return card;
+          }));}
         refreshScanner();setInterval(refreshScanner,2000);setInterval(()=>{document.getElementById('scanner-frame').src='/einstellungen/scanner-diagnose/frame.jpg?t='+Date.now()},3000);
         </script></body></html>
         """,
@@ -66,7 +71,10 @@ def scanner_diagnostics_api():
     state["scanner_id"] = remote_id or state.get("scanner_id")
     for field in ("last_success_at", "last_error_at", "last_scan_at", "updated_at"):
         value = state.get(field)
-        state[f"{field}_text"] = datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S") if value else None
+        try:
+            state[f"{field}_text"] = datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S") if value else None
+        except (TypeError, ValueError, OverflowError, OSError):
+            state[f"{field}_text"] = None
     selected_frame = remote_frame_path(remote_id) if remote_id else frame_path()
     state["frame_available"] = selected_frame.is_file()
     return jsonify(state)

@@ -18,11 +18,13 @@ trap cleanup EXIT INT TERM
 test -f "$DATABASE"
 sqlite3 "$DATABASE" ".backup '$TEMP'"
 test "$(sqlite3 "$TEMP" 'PRAGMA integrity_check;')" = "ok"
+CHECKSUM=$(sha256sum "$TEMP" | cut -d' ' -f1)
 
 ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "mkdir -p '$REMOTE_DIR'"
 scp -i "$SSH_KEY" -o BatchMode=yes "$TEMP" "$REMOTE:$REMOTE_DIR/$NAME.partial"
 ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" \
-    "mv '$REMOTE_DIR/$NAME.partial' '$REMOTE_DIR/$NAME' && \
+    "printf '%s  %s\n' '$CHECKSUM' '$REMOTE_DIR/$NAME.partial' | sha256sum -c - && \
+     mv '$REMOTE_DIR/$NAME.partial' '$REMOTE_DIR/$NAME' && \
      find '$REMOTE_DIR' -maxdepth 1 -type f -name 'smart-drink-fridge_*.db' -printf '%T@ %p\n' | \
      sort -nr | tail -n +$((KEEP + 1)) | cut -d' ' -f2- | xargs -r rm --"
 

@@ -59,8 +59,7 @@ original_glob = usb_scanner.glob.glob
 try:
     usb_scanner.glob.glob = lambda pattern: (
         ["/dev/input/by-id/a-event-kbd", "/dev/input/by-id/b-event-kbd"]
-        if pattern.endswith("*-event-kbd") and "barcode" not in pattern
-        and "scanner" not in pattern and "TOT2D" not in pattern
+        if "barcode" in pattern
         else []
     )
     try:
@@ -69,7 +68,11 @@ try:
     except RuntimeError:
         pass
     usb_scanner.glob.glob = lambda pattern: ["/dev/input/event7"] if pattern.endswith("event*") else []
-    assert usb_scanner.find_device("") == "/dev/input/event7"
+    try:
+        usb_scanner.find_device("")
+        raise AssertionError("A generic event device must not be detected as a scanner")
+    except FileNotFoundError:
+        pass
     usb_scanner.glob.glob = lambda pattern: []
     try:
         usb_scanner.find_device("")
@@ -250,10 +253,10 @@ try:
         usb_scanner.publish_local_scanner = lambda: None
         usb_scanner.write_status = lambda **values: statuses.append(values)
         usb_scanner.consume_command = lambda: None
-        usb_scanner.user_state = stop_after_first([active_state])
+        usb_scanner.user_state = stop_after_first([active_state, active_state] if barcode else [active_state])
         usb_scanner.find_device = lambda: "/dev/input/scanner"
         usb_scanner.read_one_barcode = lambda *_args, value=barcode: value
-        usb_scanner.book_barcode = lambda _ean, buzzer=None, value=success: value
+        usb_scanner.book_barcode = lambda _ean, buzzer=None, value=success, expected_session=None: value
         usb_scanner.run()
         assert statuses[-1]["running"] is False
 

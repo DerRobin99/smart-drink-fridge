@@ -176,7 +176,20 @@ def current_user():
     return user
 
 
-def set_scanner_user(user_id, duration_seconds=120, source="web"):
+def set_scanner_user(user_id, duration_seconds=120, source="web", scanner_id=None):
+    if scanner_id:
+        conn = get_db()
+        try:
+            conn.execute(
+                """INSERT INTO scanner_sessions (scanner_id, user_id, expires_at) VALUES (?, ?, ?)
+                   ON CONFLICT(scanner_id) DO UPDATE SET
+                   user_id=excluded.user_id, expires_at=excluded.expires_at""",
+                (scanner_id, user_id, int(time.time()) + duration_seconds),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return
     set_setting("aktiver_scanner_benutzer", user_id)
     set_setting(
         "aktiver_scanner_benutzer_bis",
@@ -195,7 +208,6 @@ def login_user(user):
     session.clear()
     session["user_id"] = user["id"]
     session.permanent = True
-    set_scanner_user(user["id"])
 
 
 def booking_user():

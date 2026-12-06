@@ -12,9 +12,11 @@ The developer does not collect, store, sell, rent or use personal data, analytic
 
 ## Connection to your server
 
-The app connects directly to the Smart Drink Fridge server URL entered by the user. Login credentials, inventory information, bookings, statistics and shopping-list data are exchanged only between the user's device and that user-configured server.
+The app connects directly to the Smart Drink Fridge server URL entered by the user. Login credentials, inventory information, bookings, statistics and shopping-list data are exchanged between the user's device and that user-configured server.
 
 The operator of that server is responsible for its configuration, security, data processing and retention.
+
+If the server operator enables Apple push notifications, the server stores the device’s push token and sends that token and the notification content to Apple’s Push Notification service.
 
 ## Data stored on the device
 

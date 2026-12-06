@@ -1,6 +1,5 @@
 from flask import Blueprint, redirect, request
 
-from backup import list_backups
 from database import get_setting
 from utils.auth import accounts_enabled
 from utils.db import get_db
@@ -67,7 +66,7 @@ def index():
         FROM buchungen
         WHERE menge < 0
           AND storniert = 0
-          AND quelle != 'storno'
+          AND quelle NOT IN ('storno', 'inventory-correction')
           AND zeitpunkt >= datetime('now', 'localtime', '-7 days')
         """
     ).fetchone()["consumed"]
@@ -93,9 +92,6 @@ def index():
     ).fetchall()
 
     conn.close()
-
-    backup_path = get_setting("backup_path", "/data/backups")
-    backups = list_backups(backup_path)
 
     return render_page(
 

@@ -79,6 +79,7 @@ try:
         """
     )
     product_id = cursor.lastrowid
+    conn.execute("INSERT INTO standort_bestaende VALUES (?, 1, 5, 1, 10)", (product_id,))
     conn.execute(
         "INSERT INTO produkt_barcodes (ean, produkt_id) VALUES ('12345678', ?)",
         (product_id,),
@@ -127,8 +128,7 @@ try:
         302,
     )
 
-    # A physical NFC selection can move a waiting checkout kiosk into the
-    # matching web session without exposing the card identifier to the browser.
+    # Selecting a scanner user must not sign in an unrelated browser.
     conn = sqlite3.connect(database_file.name)
     conn.execute(
         "UPDATE benutzer SET rfid_hash = 'test-digest' WHERE id = ?",
@@ -139,9 +139,11 @@ try:
     expect(client.post("/abmelden"), 302)
     set_scanner_user(admin_id, source="nfc")
     nfc_session = client.post("/api/checkout/nfc-session")
-    expect(nfc_session, 200)
-    assert nfc_session.get_json() == {"authenticated": True}
-    expect(client.get("/checkout"), 200)
+    expect(nfc_session, 404)
+    assert nfc_session.get_json() == {"authenticated": False}
+    expect(client.get("/checkout"), 302)
+    with client.session_transaction() as browser_session:
+        browser_session["user_id"] = admin_id
 
     actions = []
     settings_routes.request_host_action = lambda action: actions.append(action) or True

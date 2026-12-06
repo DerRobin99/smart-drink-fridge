@@ -70,10 +70,14 @@ def parse_optional_price_cents(value):
     if not price.is_finite() or price < 0:
         raise ValueError("invalid price")
 
-    cents = (price * 100).quantize(
-        Decimal("1"),
-        rounding=ROUND_HALF_UP,
-    )
+    # Leave headroom for multiplying prices by quantities in inventory reports.
+    if price > Decimal("1000000"):
+        raise ValueError("price exceeds storage limit")
+
+    try:
+        cents = (price * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError("invalid price") from exc
 
     return int(cents)
 

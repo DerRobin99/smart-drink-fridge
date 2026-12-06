@@ -4,9 +4,11 @@ import os
 import sqlite3
 import sys
 import time
+import tempfile
 
 sys.path.insert(0, "/app")
-os.environ.setdefault("DATABASE_PATH", "/tmp/nextion-display-unit-test.db")
+test_database = tempfile.TemporaryDirectory()
+os.environ.setdefault("DATABASE_PATH", os.path.join(test_database.name, "nextion.db"))
 os.environ.setdefault("SECRET_KEY", "ci-nextion-test-secret")
 
 from werkzeug.security import generate_password_hash
@@ -67,8 +69,8 @@ assert not nextion_display.authenticate_user_pin(999999, "1234")
 
 nextion_display.server_url = lambda: "http://server"
 nextion_display.remote_display_state = lambda: {"remote": True}
-nextion_display.remote_display_login = lambda user_id, pin, duration: (
-    user_id == user_id and pin == "1234" and duration == nextion_display.USER_SECONDS
+nextion_display.remote_display_login = lambda selected_user, pin, duration: (
+    selected_user == user_id and pin == "1234" and duration == nextion_display.USER_SECONDS
 )
 assert nextion_display.display_state() == {"remote": True}
 assert nextion_display.authenticate_user_pin(user_id, "1234")

@@ -119,6 +119,7 @@ def sync_home_assistant_shopping_list_data():
                     conn.execute("DELETE FROM ha_location_sync WHERE sync_key=?", (sync_key,))
                 else:
                     conn.execute("DELETE FROM ha_shopping_sync WHERE produkt_id=?", (int(sync_key),))
+                conn.commit()
                 removed.append(old_item)
 
         for product in products:
@@ -139,6 +140,11 @@ def sync_home_assistant_shopping_list_data():
                     timeout=10,
                 )
                 response.raise_for_status()
+                if separate:
+                    conn.execute("DELETE FROM ha_location_sync WHERE sync_key=?", (product["sync_key"],))
+                else:
+                    conn.execute("DELETE FROM ha_shopping_sync WHERE produkt_id=?", (product["id"],))
+                conn.commit()
                 removed.append(old_item)
 
             response = requests.post(
@@ -159,6 +165,7 @@ def sync_home_assistant_shopping_list_data():
                     "INSERT INTO ha_shopping_sync (produkt_id,item_name) VALUES (?,?) ON CONFLICT(produkt_id) DO UPDATE SET item_name=excluded.item_name",
                     (product["id"], item_name),
                 )
+            conn.commit()
             added.append(item_name)
 
         conn.commit()

@@ -250,30 +250,6 @@ def login():
                     rfidInput.value = rfidBuffer;
                 }
             });
-            {% if checkout_mode %}
-            let nfcPollingStopped = false;
-            async function checkPhysicalNfcLogin() {
-                if (nfcPollingStopped) return;
-                try {
-                    const response = await fetch('/api/checkout/nfc-session', {
-                        method: 'POST',
-                        headers: {'Accept': 'application/json'}
-                    });
-                    if (response.ok) {
-                        const result = await response.json();
-                        if (result.authenticated) {
-                            nfcPollingStopped = true;
-                            window.location.assign('/checkout');
-                            return;
-                        }
-                    }
-                } catch (error) {
-                    // A temporary network failure is retried automatically.
-                }
-                window.setTimeout(checkPhysicalNfcLogin, 1200);
-            }
-            checkPhysicalNfcLogin();
-            {% endif %}
         </script>
         """,
         checkout_mode=checkout_mode,
@@ -283,33 +259,8 @@ def login():
 
 @auth_bp.post("/api/checkout/nfc-session")
 def checkout_nfc_session():
-    """Turn a recent physical NFC selection into the kiosk web session."""
-    if not accounts_enabled() or get_setting("checkout_mode_enabled", "0") != "1":
-        return jsonify({"authenticated": False}), 404
-
-    try:
-        user_id = int(get_setting("aktiver_scanner_benutzer", "0"))
-        valid_until = int(get_setting("aktiver_scanner_benutzer_bis", "0"))
-    except (TypeError, ValueError):
-        return jsonify({"authenticated": False})
-    if (
-        user_id <= 0
-        or valid_until < int(time.time())
-        or get_setting("aktiver_scanner_benutzer_quelle", "") != "nfc"
-    ):
-        return jsonify({"authenticated": False})
-
-    conn = get_db()
-    user = conn.execute(
-        "SELECT * FROM benutzer WHERE id = ? AND aktiv = 1 AND rfid_hash IS NOT NULL",
-        (user_id,),
-    ).fetchone()
-    conn.close()
-    if user is None:
-        return jsonify({"authenticated": False})
-
-    login_user(user)
-    return jsonify({"authenticated": True})
+    """Legacy polling endpoint. Kiosk sign-in uses the explicit login form."""
+    return jsonify({"authenticated": False}), 404
 
 
 @auth_bp.post("/abmelden")
@@ -367,7 +318,7 @@ def _render_user_statistics(user, admin_view=False):
         benutzer_id = ?
         AND menge < 0
         AND storniert = 0
-        AND quelle != 'storno'
+        AND quelle NOT IN ('storno', 'inventory-correction')
     """
 
     conn = get_db()
@@ -698,7 +649,7 @@ def user_management():
         WHERE benutzer_id IS NULL
           AND menge < 0
           AND storniert = 0
-          AND quelle != 'storno'
+          AND quelle NOT IN ('storno', 'inventory-correction')
         ORDER BY id DESC
         LIMIT 100
         """
@@ -1210,7 +1161,7 @@ def assign_booking(booking_id):
           AND benutzer_id IS NULL
           AND menge < 0
           AND storniert = 0
-          AND quelle != 'storno'
+          AND quelle NOT IN ('storno', 'inventory-correction')
         """,
         (user["id"], user["name"], booking_id),
     )

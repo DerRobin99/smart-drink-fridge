@@ -1,6 +1,10 @@
 """Barcode booking logic shared by the camera scanner and tests."""
 
 import sqlite3
+import json
+import queue
+import threading
+from contextlib import closing
 import time
 import logging
 from datetime import datetime
@@ -12,6 +16,32 @@ from scanner_client import remote_book_barcode, server_url
 from utils.notifications import send_pushover
 from utils.apns import send_mobile_push
 
+_notifications = queue.Queue(maxsize=64)
+_notification_worker = None
+_notification_lock = threading.Lock()
+
+
+def _deliver_notifications():
+    while True:
+        notify = _notifications.get()
+        try:
+            notify()
+        except Exception:
+            logging.getLogger(__name__).exception("Scanner notification failed")
+        finally:
+            _notifications.task_done()
+
+
+def _schedule_notification(notify):
+    global _notification_worker
+    with _notification_lock:
+        if _notification_worker is None:
+            _notification_worker = threading.Thread(target=_deliver_notifications, daemon=True)
+            _notification_worker.start()
+    try:
+        _notifications.put_nowait(notify)
+    except queue.Full:
+        logging.getLogger(__name__).warning("Scanner notification queue full")
 
 def _beep(buzzer, count=1, duration=0.15):
     if buzzer is None:
@@ -37,17 +67,58 @@ def book_barcode(
     return_details=False,
     user_id=None,
     user_name=None,
+    event_id=None,
+    offline=False,
+    expected_session=None,
 ):
-    if server_url() and scanner_id is None and location_id is None:
-        details = remote_book_barcode(ean)
+    if source == "scanner" and server_url() and scanner_id is None and location_id is None:
+        details = remote_book_barcode(ean, expected_session) if expected_session else remote_book_barcode(ean)
         if details.get("ok"):
             _beep(buzzer)
-        elif details.get("queued"):
+        elif details.get("queued") or details.get("error") in {"user_required", "offline_user_unverified"}:
             _beep(buzzer, count=2, duration=0.08)
         return _return(details, return_details)
 
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
+    event_owner = scanner_id or f"mobile-user:{user_id}"
+    with closing(sqlite3.connect(DB)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        if event_id:
+            cached = conn.execute(
+                "SELECT scanner_id, result_json FROM scanner_events WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+            if cached:
+                details = json.loads(cached["result_json"])
+                if cached["scanner_id"].casefold() != event_owner.casefold() or details.get("processing"):
+                    details = {"ok": False, "error": "event_needs_review"}
+                return _return(details, return_details)
+        details, notify = _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offline, expected_session)
+        if event_id:
+            conn.execute(
+                "INSERT INTO scanner_events (event_id, scanner_id, result_json) VALUES (?, ?, ?)",
+                (event_id, event_owner, json.dumps(details)),
+            )
+            conn.execute(
+                "UPDATE scanner_geraete SET letzter_kontakt=CURRENT_TIMESTAMP WHERE scanner_id=?",
+                (scanner_id,),
+            )
+        conn.commit()
+    if notify and event_id:
+        _schedule_notification(notify)
+    elif notify:
+        try:
+            notify()
+        except Exception:
+            logging.getLogger(__name__).exception("Scanner notification failed")
+    if details.get("ok"):
+        _beep(buzzer)
+    elif details.get("error") == "user_required":
+        _beep(buzzer, count=2, duration=0.08)
+    return _return(details, return_details)
+
+
+def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offline, expected_session):
     barcode = conn.execute(
         """
         SELECT pb.menge AS scan_menge, pb.aktion AS scan_aktion,
@@ -61,10 +132,10 @@ def book_barcode(
     ).fetchone()
 
     if barcode is None:
-        conn.close()
         print(f"UNBEKANNT: EAN {ean}")
-        send_pushover("unknown_barcode", "Unbekannter Barcode", f"Der Barcode {ean} ist keinem Produkt zugeordnet.")
-        return _return({"ok": False, "error": "unknown_barcode", "ean": ean}, return_details)
+        return {"ok": False, "error": "unknown_barcode", "ean": ean}, lambda: send_pushover(
+            "unknown_barcode", "Unbekannter Barcode", f"Der Barcode {ean} ist keinem Produkt zugeordnet."
+        )
 
     location = resolve_location(conn, scanner_id=scanner_id, location_id=location_id)
     stock = location_stock(conn, barcode, location["location_id"])
@@ -74,43 +145,53 @@ def book_barcode(
     action = barcode["scan_aktion"]
     if action == "entnehmen":
         if current_stock < quantity:
-            conn.close()
             print(f"NICHT GENUG BESTAND: {barcode['name']} | Bestand: {current_stock} | Barcode-Menge: {quantity}")
-            return _return({"ok": False, "error": "insufficient_stock", "stock": current_stock}, return_details)
+            return {"ok": False, "error": "insufficient_stock", "stock": current_stock}, None
         change, booking_action = -quantity, "Ausgebucht"
     elif action == "einlagern":
         change, booking_action = quantity, "Eingelagert"
     else:
-        conn.close()
         print(f"UNBEKANNTE AKTION: {action}")
-        return _return({"ok": False, "error": "invalid_action"}, return_details)
+        return {"ok": False, "error": "invalid_action"}, None
 
     accounts_row = conn.execute(
         "SELECT wert FROM einstellungen WHERE schluessel = 'benutzerkonten_aktiv'"
     ).fetchone()
     accounts_enabled = bool(accounts_row and accounts_row["wert"].lower() in ("1", "true", "yes", "on"))
     if accounts_enabled:
+        if offline:
+            return {"ok": False, "error": "offline_user_unverified"}, None
         if user_id is None:
-            active_user = conn.execute(
-                """
-                SELECT u.id, u.name, CAST(expiry.wert AS INTEGER) AS expires_at
-                FROM einstellungen selected
-                JOIN einstellungen expiry ON expiry.schluessel = 'aktiver_scanner_benutzer_bis'
-                JOIN benutzer u ON u.id = CAST(selected.wert AS INTEGER)
-                WHERE selected.schluessel = 'aktiver_scanner_benutzer' AND u.aktiv = 1
-                """
-            ).fetchone()
+            if scanner_id:
+                active_user = conn.execute(
+                    """SELECT u.id, u.name, s.expires_at FROM scanner_sessions s
+                       JOIN benutzer u ON u.id=s.user_id
+                       WHERE s.scanner_id=? AND u.aktiv=1""", (scanner_id,)
+                ).fetchone()
+            else:
+                active_user = conn.execute(
+                    """
+                    SELECT u.id, u.name, CAST(expiry.wert AS INTEGER) AS expires_at
+                    FROM einstellungen selected
+                    JOIN einstellungen expiry ON expiry.schluessel = 'aktiver_scanner_benutzer_bis'
+                    JOIN benutzer u ON u.id = CAST(selected.wert AS INTEGER)
+                    WHERE selected.schluessel = 'aktiver_scanner_benutzer' AND u.aktiv = 1
+                    """
+                ).fetchone()
+            if expected_session and (
+                not active_user or (active_user["id"], active_user["expires_at"]) != expected_session
+            ):
+                return {"ok": False, "error": "user_required"}, None
             if active_user and active_user["expires_at"] >= int(time.time()):
                 user_id, user_name = active_user["id"], active_user["name"]
         required = conn.execute(
             "SELECT wert FROM einstellungen WHERE schluessel = 'scanner_benutzer_erforderlich'"
         ).fetchone()
         if required and required["wert"].lower() in ("1", "true", "yes", "on") and user_id is None:
-            conn.close()
             print("SCAN BLOCKIERT: Zuerst per PIN/Passwort oder NFC einen Benutzer auswählen.", flush=True)
-            send_pushover("scan_blocked", "Getränkescan blockiert", "Ein Getränkescan wurde ohne angemeldeten Benutzer blockiert.")
-            _beep(buzzer, count=2, duration=0.08)
-            return _return({"ok": False, "error": "user_required"}, return_details)
+            return {"ok": False, "error": "user_required"}, lambda: send_pushover(
+                "scan_blocked", "Getränkescan blockiert", "Ein Getränkescan wurde ohne angemeldeten Benutzer blockiert."
+            )
 
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     stock_change = adjust_location_stock(
@@ -127,18 +208,31 @@ def book_barcode(
         INSERT INTO buchungen (
             ean, produkt, aktion, zeitpunkt, menge, bestand_vorher,
             bestand_nachher, quelle, einzelpreis_cent, waehrung,
-            benutzer_id, benutzer_name, scanner_id, standort_id, standort_name
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            benutzer_id, benutzer_name, scanner_id, standort_id, standort_name, produkt_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (ean, barcode["name"], booking_action, timestamp, change, current_stock, new_stock,
          source, barcode["preis_cent"], barcode["waehrung"], user_id, user_name,
-         location.get("scanner_id"), location["location_id"], location["location_name"]),
+         location.get("scanner_id"), location["location_id"], location["location_name"], barcode["produkt_id"]),
     )
-    if accounts_enabled and action == "entnehmen":
-        conn.execute("UPDATE einstellungen SET wert = '' WHERE schluessel IN ('aktiver_scanner_benutzer', 'aktiver_scanner_benutzer_bis')")
-    conn.commit()
-    conn.close()
+    if accounts_enabled and action == "entnehmen" and source in {"scanner", "scanner-api"}:
+        if scanner_id:
+            conn.execute("DELETE FROM scanner_sessions WHERE scanner_id=?", (scanner_id,))
+        else:
+            conn.execute("UPDATE einstellungen SET wert = '' WHERE schluessel IN ('aktiver_scanner_benutzer', 'aktiver_scanner_benutzer_bis')")
+    return {
+        "ok": True,
+        "ean": ean,
+        "product": barcode["name"],
+        "change": change,
+        "location_id": location["location_id"],
+        "location": location["location_name"],
+        "location_stock": new_stock,
+        "total_stock": total_stock,
+    }, lambda: _notify_booking(barcode, quantity, action, new_stock, stock, current_stock)
 
+
+def _notify_booking(barcode, quantity, action, new_stock, stock, current_stock):
     try:
         from routes.home_assistant import sync_home_assistant_shopping_list_data
 
@@ -162,15 +256,3 @@ def book_barcode(
             )
     else:
         send_pushover("restocked", "Getränk eingelagert", f"{barcode['name']}: {quantity} eingelagert, Bestand {new_stock}.")
-    _beep(buzzer)
-    print(f"PIEP! {barcode['name']} {booking_action.lower()} | Menge: {quantity} | Standort: {location['location_name']} | Neuer Bestand: {new_stock} | Benutzer: {user_name or 'nicht zugeordnet'} | Zeit: {timestamp}")
-    return _return({
-        "ok": True,
-        "ean": ean,
-        "product": barcode["name"],
-        "change": change,
-        "location_id": location["location_id"],
-        "location": location["location_name"],
-        "location_stock": new_stock,
-        "total_stock": total_stock,
-    }, return_details)

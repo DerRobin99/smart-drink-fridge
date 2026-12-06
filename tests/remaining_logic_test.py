@@ -37,6 +37,7 @@ try:
     assert app_module.get_update_info(force=True)["error"]
 
     assert app_module.get_brand_logo("") is None
+    os.environ["BRAND_LOGO_LOOKUP_ENABLED"] = "true"
     search = Mock()
     search.raise_for_status.return_value = None
     search.json.return_value = {"search": [{"id": "Q1", "label": "Test Brand", "description": "beverage brand"}]}
@@ -74,6 +75,7 @@ try:
 
     conn = sqlite3.connect(db_file.name)
     conn.execute("INSERT INTO produkte (id,name,bestand,preis_cent,waehrung) VALUES (10,'Source',2,100,'EUR'),(11,'Target',3,200,'USD'),(12,'Empty',0,0,'EUR')")
+    conn.execute("INSERT INTO standort_bestaende SELECT id, 1, bestand, mindestbestand, sollbestand FROM produkte WHERE id IN (10, 11, 12)")
     conn.execute("INSERT INTO produkt_barcodes (ean,produkt_id,menge,aktion) VALUES ('merge-code',10,1,'entnehmen')")
     conn.commit()
     conn.close()

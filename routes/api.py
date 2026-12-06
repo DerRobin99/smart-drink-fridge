@@ -30,7 +30,9 @@ def _pairing_token(scanner_id, pairing_secret_hash):
 
 
 def _pairing_payload():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
     scanner_id = str(data.get("scanner_id", "")).strip()
     name = str(data.get("name", scanner_id)).strip()[:100]
     secret = str(data.get("pairing_secret", "")).strip()
@@ -185,10 +187,19 @@ def scanner_api_book():
     if scanner is None:
         conn.close()
         return jsonify(ok=False, error="unauthorized"), 401
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
     event_id = str(data.get("event_id", "")).strip()
     scanner_id = str(data.get("scanner_id", "")).strip()
     ean = str(data.get("ean", "")).strip()
+    expected_session = data.get("expected_session")
+    if expected_session is not None and (
+        not isinstance(expected_session, list) or len(expected_session) != 2
+        or any(type(value) is not int for value in expected_session)
+    ):
+        conn.close()
+        return jsonify(ok=False, error="invalid_request"), 400
     if (
         not event_id
         or len(event_id) > 100
@@ -197,45 +208,16 @@ def scanner_api_book():
     ):
         conn.close()
         return jsonify(ok=False, error="invalid_request"), 400
-    cached = conn.execute(
-        "SELECT result_json FROM scanner_events WHERE event_id=?", (event_id,)
-    ).fetchone()
-    if cached:
-        conn.close()
-        result = json.loads(cached["result_json"])
-        return jsonify(result), 409 if result.get("processing") else 200
-    try:
-        conn.execute(
-            "INSERT INTO scanner_events (event_id, scanner_id, result_json) VALUES (?, ?, ?)",
-            (event_id, scanner["scanner_id"], json.dumps({"ok": False, "processing": True})),
-        )
-        conn.execute(
-            "UPDATE scanner_geraete SET letzter_kontakt=? WHERE id=?",
-            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), scanner["id"]),
-        )
-        conn.commit()
-    except sqlite3.IntegrityError:
-        conn.close()
-        return jsonify(ok=False, processing=True), 409
     conn.close()
-
     try:
         result = book_barcode(
-            ean,
-            scanner_id=scanner["scanner_id"],
-            location_id=scanner["standort_id"],
-            source="scanner-api",
-            return_details=True,
+            ean, scanner_id=scanner["scanner_id"], location_id=scanner["standort_id"],
+            source="scanner-api", return_details=True, event_id=event_id,
+            offline=data.get("offline") is True,
+            expected_session=tuple(expected_session) if expected_session else None,
         )
-    except Exception:
-        result = {"ok": False, "error": "booking_failed"}
-    conn = get_db()
-    conn.execute(
-        "UPDATE scanner_events SET result_json=? WHERE event_id=?",
-        (json.dumps(result, ensure_ascii=False), event_id),
-    )
-    conn.commit()
-    conn.close()
+    except sqlite3.Error:
+        return jsonify(ok=False, error="booking_unavailable"), 503
     return jsonify(result), 200 if result.get("ok") else 422
 
 
@@ -282,6 +264,17 @@ def scanner_api_diagnostics():
     if not isinstance(status, dict):
         conn.close()
         return jsonify(ok=False, error="invalid_status"), 400
+    for field in ("last_success_at", "last_error_at", "last_scan_at", "updated_at"):
+        value = status.get(field)
+        if value is not None and (type(value) not in (int, float) or not 0 <= value <= time.time() + 300):
+            conn.close()
+            return jsonify(ok=False, error="invalid_status"), 400
+    barcodes = status.get("detected_barcodes", [])
+    if not isinstance(barcodes, list) or len(barcodes) > 100 or any(
+        not isinstance(barcode, str) or len(barcode) > 128 for barcode in barcodes
+    ):
+        conn.close()
+        return jsonify(ok=False, error="invalid_status"), 400
     upload = request.files.get("frame")
     frame = upload.read(2_000_001) if upload else None
     if frame and (len(frame) > 2_000_000 or not frame.startswith(b"\xff\xd8")):
@@ -314,7 +307,10 @@ def scanner_api_nfc():
     conn.close()
     if scanner is None:
         return jsonify(ok=False, error="unauthorized"), 401
-    uid = str((request.get_json(silent=True) or {}).get("uid", ""))
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
+    uid = str(data.get("uid", ""))
     try:
         if capture_rfid_enrollment(uid):
             return jsonify(ok=True, status="enrolled")
@@ -330,14 +326,13 @@ def scanner_api_nfc():
     conn.close()
     if user is None:
         return jsonify(ok=False, status="unknown_card"), 404
-    set_scanner_user(user["id"], duration_seconds=120, source=f"nfc:{scanner['scanner_id']}")
+    set_scanner_user(user["id"], duration_seconds=120, scanner_id=scanner["scanner_id"])
     return jsonify(ok=True, status="activated", user={"id": user["id"], "name": user["name"]})
 
 
-def _display_state(conn):
+def _display_state(conn, scanner_id):
     keys = (
         "benutzerkonten_aktiv", "scanner_benutzer_erforderlich",
-        "aktiver_scanner_benutzer", "aktiver_scanner_benutzer_bis",
         "display_show_user", "display_show_booking", "display_show_inventory",
         "display_rotate_seconds",
     )
@@ -354,11 +349,10 @@ def _display_state(conn):
         "SELECT id,name FROM benutzer WHERE aktiv=1 ORDER BY name COLLATE NOCASE"
     ).fetchall() if accounts else []
     user = None
-    try:
-        active_id = int(settings.get("aktiver_scanner_benutzer", "0"))
-        active_until = int(settings.get("aktiver_scanner_benutzer_bis", "0"))
-    except (TypeError, ValueError):
-        active_id = active_until = 0
+    active = conn.execute(
+        "SELECT user_id, expires_at FROM scanner_sessions WHERE scanner_id=?", (scanner_id,)
+    ).fetchone()
+    active_id, active_until = tuple(active) if active else (0, 0)
     if accounts and active_id and active_until >= int(time.time()):
         user = conn.execute("SELECT id,name FROM benutzer WHERE id=? AND aktiv=1", (active_id,)).fetchone()
     booking = conn.execute(
@@ -397,7 +391,7 @@ def scanner_api_display():
     if scanner is None:
         conn.close()
         return jsonify(ok=False, error="unauthorized"), 401
-    result = _display_state(conn)
+    result = _display_state(conn, scanner["scanner_id"])
     conn.close()
     return jsonify(result)
 
@@ -409,7 +403,9 @@ def scanner_api_display_login():
     if scanner is None:
         conn.close()
         return jsonify(ok=False, error="unauthorized"), 401
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
     try:
         user_id = int(data.get("user_id"))
         duration = min(600, max(30, int(data.get("duration_seconds", 120))))
@@ -423,5 +419,5 @@ def scanner_api_display_login():
     conn.close()
     if user is None or len(pin) < 4 or not check_password_hash(user["password_hash"], pin):
         return jsonify(ok=False, error="invalid_credentials"), 401
-    set_scanner_user(user_id, duration_seconds=duration, source=f"display:{scanner['scanner_id']}")
+    set_scanner_user(user_id, duration_seconds=duration, scanner_id=scanner["scanner_id"])
     return jsonify(ok=True)

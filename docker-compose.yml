@@ -61,9 +61,6 @@ services:
       - fridge-data:/data
       - ./translations:/app/translations:ro
 
-    devices:
-      - /dev/video0:/dev/video0
-
     privileged: true
 
   # Optional PC/SC NFC reader such as the ACS ACR122U.

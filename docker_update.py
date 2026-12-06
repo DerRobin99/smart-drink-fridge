@@ -24,6 +24,7 @@ class UnixHTTPConnection(http.client.HTTPConnection):
 
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(120)
         self.sock.connect(DOCKER_SOCKET)
 
 
@@ -31,10 +32,12 @@ def docker_request(method, path, body=None):
     connection = UnixHTTPConnection()
     payload = json.dumps(body).encode() if body is not None else None
     headers = {"Content-Type": "application/json"} if payload else {}
-    connection.request(method, path, body=payload, headers=headers)
-    response = connection.getresponse()
-    data = response.read()
-    connection.close()
+    try:
+        connection.request(method, path, body=payload, headers=headers)
+        response = connection.getresponse()
+        data = response.read()
+    finally:
+        connection.close()
 
     if response.status >= 400:
         message = data.decode(errors="replace")
@@ -42,6 +45,15 @@ def docker_request(method, path, body=None):
 
     if not data:
         return None
+
+    if path.startswith("/images/create?"):
+        for line in data.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("error"):
+                raise RuntimeError(f"Docker image pull failed: {event['error']}")
 
     try:
         return json.loads(data)
@@ -99,11 +111,11 @@ def managed_container_names():
         if not container_names:
             continue
         name = container_names[0].lstrip("/")
-        if image.startswith(f"{EXPECTED_IMAGE}:"):
-            names.append(name)
-            continue
         labels = container.get("Labels", {}) or {}
         if not project or labels.get("com.docker.compose.project") != project:
+            continue
+        if image.startswith(f"{EXPECTED_IMAGE}:"):
+            names.append(name)
             continue
         try:
             details = docker_request(
@@ -242,11 +254,15 @@ def docker_update_status():
         status = "running"
     elif helper_status in {"exited", "dead"}:
         exit_code = helper.get("State", {}).get("ExitCode", 1)
-        if exit_code == 0:
+        if exit_code == 0 and not target:
+            status, phase, progress = "success", "complete", 100
+            set_setting("update_install_status", "success")
+        elif exit_code == 0 and stored_status != "failed" and _update_within_grace_period(started_at):
             status, phase, progress = "running", "reconnecting", 90
         else:
             status, phase, progress = "failed", "failed", 100
-            error = detail or f"Updater exited with code {exit_code}."
+            error = ("Updater finished but the target version is not running."
+                     if exit_code == 0 else detail or f"Updater exited with code {exit_code}.")
             set_setting("update_install_status", "failed")
             set_setting("update_install_error", error)
     elif stored_status in {"starting", "running"}:
@@ -275,12 +291,30 @@ def docker_update_status():
     }
 
 
+def _update_within_grace_period(started_at):
+    try:
+        return datetime.now() - datetime.fromisoformat(started_at) < timedelta(minutes=20)
+    except (TypeError, ValueError):
+        return False
+
+
 def start_docker_update(target_version=""):
     if not docker_update_available():
         raise RuntimeError("Docker update is not configured.")
 
     if docker_update_in_progress():
         return False
+
+    container_names = managed_container_names()
+    if target_version:
+        for name in container_names:
+            details = docker_request("GET", f"/containers/{quote(name, safe='')}/json")
+            image = details.get("Config", {}).get("Image", "")
+            if image != f"{EXPECTED_IMAGE}:latest":
+                raise RuntimeError(
+                    f"{name} uses a pinned image ({image}). "
+                    f"Set the desired image tag in Docker Compose and recreate the service."
+                )
 
     set_setting("update_install_status", "starting")
     set_setting("update_install_target", target_version or "")
@@ -291,8 +325,6 @@ def start_docker_update(target_version=""):
     set_setting("update_install_error", "")
 
     try:
-        container_names = managed_container_names()
-
         docker_request(
             "POST",
             "/images/create"

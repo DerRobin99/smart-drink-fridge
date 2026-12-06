@@ -45,6 +45,7 @@ def set_setting(key, value):
 
 def init_db():
     conn = sqlite3.connect(DB)
+    conn.execute("BEGIN IMMEDIATE")
 
     conn.execute(
         """

@@ -41,13 +41,14 @@ try:
     assert backup.list_backups(backup_dir)[0]["filename"] == created["filename"]
 
     older = backup_dir / "older.db"
-    oldest = backup_dir / "oldest.db"
+    oldest = backup_dir / "smart-drink-fridge_2020-01-01_00-00-00.db"
     older.write_bytes(b"old")
     oldest.write_bytes(b"oldest")
     old_time = time.time() - 120 * 86400
     os.utime(oldest, (old_time, old_time))
     deleted = backup.cleanup_backups(backup_dir, max_backups=2, max_age_days=90)
-    assert "oldest.db" in deleted
+    assert oldest.name in deleted
+    assert older.exists() and database.exists()
 finally:
     for file in backup_dir.glob("*"):
         file.unlink()
@@ -269,11 +270,11 @@ frame = b"\x01\x00\x00\x00" + len(payload).to_bytes(4, "big") + payload
 assert docker_update.decode_docker_logs(frame) == "checking image\n"
 
 
-def update_status_for(state, logs="", stored="running", started="2026-08-02T10:00:00"):
+def update_status_for(state, logs="", stored="running", started=None):
     update_settings.clear()
     update_settings.update({
         "update_install_status": stored,
-        "update_install_started_at": started,
+        "update_install_started_at": started or docker_update.datetime.now().isoformat(),
         "update_install_target": "9.9.9",
         "update_install_error": "",
     })
@@ -398,7 +399,10 @@ docker_update.docker_update_available = lambda: True
 docker_update.docker_update_in_progress = lambda: False
 docker_update.managed_container_names = lambda: ["web"]
 docker_update.set_setting = lambda key, value: update_settings.__setitem__(key, str(value))
-docker_update.docker_request = Mock(side_effect=RuntimeError("create failed"))
+docker_update.docker_request = Mock(side_effect=[
+    {"Config": {"Image": f"{docker_update.EXPECTED_IMAGE}:latest"}},
+    RuntimeError("create failed"),
+])
 try:
     docker_update.start_docker_update("9.9.9")
     raise AssertionError("Failed update start accepted")

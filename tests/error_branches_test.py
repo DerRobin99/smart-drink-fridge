@@ -48,7 +48,7 @@ try:
     conn.commit()
     conn.close()
     assert client.post(f"/buchung/{web_id}/stornieren", data={"passwort": "undo"}).status_code == 400
-    assert client.post(f"/buchung/{missing_code_id}/stornieren", data={"passwort": "undo"}).status_code == 404
+    assert client.post(f"/buchung/{missing_code_id}/stornieren", data={"passwort": "undo"}).status_code == 409
 
     # Login throttling and invalid account-assignment branches.
     conn = sqlite3.connect(db_file.name)

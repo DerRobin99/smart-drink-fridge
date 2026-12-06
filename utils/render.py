@@ -965,6 +965,12 @@ INDEX_HTML = HTML_START + """
 </div>
 
 <div class="stats">
+    <details class="stat">
+        <summary>{{ t("phone_start") }}</summary>
+        <p>{{ t("phone_start_hint") }}</p>
+        <a href="https://apps.apple.com/app/smart-drink-fridge/id6799288886">iPhone / Apple Watch</a>
+        · <a href="https://github.com/DerRobin99/smart-drink-fridge/blob/main/docs/android-testing.md">Android</a>
+    </details>
     <div class="stat">
         <div class="stat-label">{{ t("products_count") }}</div>
         <div class="stat-zahl">{{ summary.products }}</div>
@@ -1113,6 +1119,7 @@ def render_page(template, **context):
         "Manuell eingelagert": "booking_stocked",
         "Manuell entnommen": "booking_removed_manually",
         "Scanner-Buchung storniert": "booking_scanner_undone",
+        "Bestandskorrektur": "stock_correction",
     }
 
     def booking_action(action):
@@ -1239,17 +1246,6 @@ DETAIL_HTML = HTML_START + """
             </label>
 
             <label style="display:flex;flex-direction:column;gap:6px;">
-                <span>{{ t('current_stock') }}</span>
-                <input
-                    name="bestand"
-                    type="number"
-                    min="0"
-                    value="{{ produkt.bestand }}"
-                    required
-                >
-            </label>
-
-            <label style="display:flex;flex-direction:column;gap:6px;">
                 <span>{{ t("minimum_stock") }}</span>
                 <input
                     name="mindestbestand"
@@ -1279,6 +1275,25 @@ DETAIL_HTML = HTML_START + """
 
 <div class="card">
     <h2>{{ t("change_stock") }}</h2>
+    {% if correction_locations and (not accounts_enabled or (current_user and current_user.rolle == "admin")) %}
+    <details>
+        <summary>{{ t("stock_correction") }}</summary>
+        <p>{{ t("stock_correction_hint") }}</p>
+        <form method="post" action="/bestand/{{ produkt.id }}/korrigieren">
+            <label>{{ t("location") }}
+                <select name="location_id" required>
+                    {% for location in correction_locations %}
+                    <option value="{{ location.id }}">{{ location.name }} ({{ location.stock }} {{ t("in_stock") }})</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>{{ t("counted_stock") }}
+                <input name="count" type="number" inputmode="numeric" min="0" max="1000000" required>
+            </label>
+            <button type="submit">{{ t("save_changes") }}</button>
+        </form>
+    </details>
+    {% endif %}
 
     <div class="aktionen">
 
@@ -1625,7 +1640,7 @@ DETAIL_HTML = HTML_START + """
             </td>
 
             <td class="mobile-actions" data-label="{{ t('undo') }}">
-                {% if b.quelle == "scanner" and b.storniert == 0 %}
+                {% if b.quelle in ("scanner", "scanner-api") and b.storniert == 0 %}
                     <form method="post" action="/buchung/{{ b.id }}/stornieren">
                         <input
                             type="password"
@@ -1896,7 +1911,10 @@ async function lookupProduct() {
             "/api/produkt-suche/" + encodeURIComponent(ean)
         );
 
+        if (eanInput.value.trim() !== ean) return;
+        if (!response.ok) throw new Error("Lookup unavailable");
         const data = await response.json();
+        if (eanInput.value.trim() !== ean) return;
 
         document.getElementById("barcode-ean").value = ean;
 
@@ -1925,11 +1943,15 @@ async function lookupProduct() {
         }
 
     } catch (error) {
+        if (eanInput.value.trim() !== ean) return;
         status.textContent =
             t("product_search_error");
     }
 }
 
+document.getElementById("lookup-ean").addEventListener("input", (event) => {
+    document.getElementById("barcode-ean").value = event.target.value.trim();
+});
 
 function updateMode() {
     const mode = document.querySelector(

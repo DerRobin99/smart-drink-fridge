@@ -6,7 +6,8 @@
         "description": "Enter the IP address and port of your Smart Drink Fridge.",
         "data": {
           "host": "Host",
-          "port": "Port"
+          "port": "Port",
+          "https": "Use HTTPS"
         }
       }
     },

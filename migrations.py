@@ -394,6 +394,43 @@ MIGRATIONS = [
             "ALTER TABLE mobile_push_devices ADD COLUMN updates INTEGER NOT NULL DEFAULT 1",
         ],
     ),
+    (
+        13,
+        "Anmeldungen je Scanner",
+        ["""CREATE TABLE scanner_sessions (
+            scanner_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL
+        )"""],
+    ),
+    (
+        14,
+        "Produktreferenz fuer Scanner-Stornos",
+        ["ALTER TABLE buchungen ADD COLUMN produkt_id INTEGER"],
+    ),
+    (
+        15,
+        "Standortbestand als Quelle mit dokumentierten Alt-Differenzen",
+        [
+            """CREATE TABLE inventory_migration_discrepancies (
+                product_id INTEGER PRIMARY KEY, previous_total INTEGER NOT NULL,
+                location_total INTEGER NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """INSERT INTO inventory_migration_discrepancies (product_id, previous_total, location_total)
+               SELECT p.id, p.bestand, SUM(s.bestand) FROM produkte p
+               JOIN standort_bestaende s ON s.produkt_id=p.id
+               GROUP BY p.id HAVING p.bestand != SUM(s.bestand)""",
+            """INSERT INTO standort_bestaende (produkt_id, standort_id, bestand, mindestbestand, sollbestand)
+               SELECT p.id, COALESCE(
+                   (SELECT s.id FROM einstellungen e JOIN standorte s ON s.id=CAST(e.wert AS INTEGER)
+                    WHERE e.schluessel='default_location_id' AND s.aktiv=1),
+                   (SELECT MIN(id) FROM standorte WHERE aktiv=1)
+               ), p.bestand, p.mindestbestand, p.sollbestand
+               FROM produkte p WHERE NOT EXISTS (
+                   SELECT 1 FROM standort_bestaende WHERE produkt_id=p.id
+               )""",
+            """UPDATE produkte SET bestand=(SELECT SUM(bestand) FROM standort_bestaende WHERE produkt_id=produkte.id)
+               WHERE id IN (SELECT product_id FROM inventory_migration_discrepancies)""",
+        ],
+    ),
 ]
 
 
@@ -408,19 +445,14 @@ def run_migrations(conn: sqlite3.Connection) -> None:
         """
     )
 
-    applied_versions = {
-        row[0]
-        for row in conn.execute(
-            "SELECT version FROM schema_migrations"
-        ).fetchall()
-    }
-
     for version, name, statements in MIGRATIONS:
-        if version in applied_versions:
-            continue
-
         try:
+            conn.execute("BEGIN IMMEDIATE")
             with conn:
+                if conn.execute(
+                    "SELECT 1 FROM schema_migrations WHERE version=?", (version,)
+                ).fetchone():
+                    continue
                 for statement in statements:
                     conn.execute(statement)
 

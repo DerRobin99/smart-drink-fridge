@@ -251,12 +251,18 @@ class Nextion:
 
     def command(self, value):
         data = value.encode("ascii", "replace") + END
+        deadline = time.monotonic() + 1.0
         while data:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Nextion UART write timed out")
             try:
                 written = os.write(self.fd, data)
+                if written == 0:
+                    raise OSError("Nextion UART write made no progress")
                 data = data[written:]
             except BlockingIOError:
-                select.select([], [self.fd], [], 0.2)
+                select.select([], [self.fd], [], min(0.2, remaining))
 
     def fill(self, x, y, width, height, color):
         self.command(f"fill {x},{y},{width},{height},{color}")
@@ -328,6 +334,9 @@ class Nextion:
             if len(packet) == 6 and packet[0] == 0x67:
                 events.append(((packet[1] << 8) | packet[2],
                                (packet[3] << 8) | packet[4], packet[5]))
+        if len(self.buffer) > 8:
+            # Keep enough trailing bytes for a split touch frame.
+            del self.buffer[:-8]
         return events
 
 
@@ -423,9 +432,6 @@ class StatusDisplay:
 
     def render_pin(self):
         self.header(safe_text(self.selected_user["name"], 24))
-        masked = "*" * len(self.pin) if self.pin else tr("display_enter_pin")
-        self.display.fill(18, 54, 320, 38, PANEL)
-        self.display.text(18, 54, 320, 38, masked, WHITE, PANEL, 1, 1)
         for digit, x, y in (
             ("1", 18, 100), ("2", 126, 100), ("3", 234, 100),
             ("4", 18, 151), ("5", 126, 151), ("6", 234, 151),
@@ -436,10 +442,25 @@ class StatusDisplay:
         self.display.button(352, 100, 110, 43, tr("display_delete"), MUTED)
         self.display.button(352, 160, 110, 43, tr("display_back"), MUTED)
         self.display.button(352, 253, 110, 43, tr("display_sign_in"), GREEN)
-        if time.monotonic() < self.message_until:
-            self.display.text(342, 211, 130, 30, self.message, RED, NAVY, 1, 1)
+
+    def render_pin_fields(self, message):
+        masked = "*" * len(self.pin) if self.pin else tr("display_enter_pin")
+        self.display.fill(18, 54, 320, 38, PANEL)
+        self.display.text(18, 54, 320, 38, masked, WHITE, PANEL, 1, 1)
+        self.display.fill(342, 211, 130, 30, NAVY)
+        if message:
+            self.display.text(342, 211, 130, 30, message, RED, NAVY, 1, 1)
 
     def render(self, force=False):
+        if self.mode == "pin":
+            message = self.message if time.monotonic() < self.message_until else ""
+            signature = ("pin", self.selected_user["id"], len(self.pin), message)
+            if force or not self.last_signature or self.last_signature[:2] != signature[:2]:
+                self.render_pin()
+            if force or signature != self.last_signature:
+                self.render_pin_fields(message)
+            self.last_signature = signature
+            return
         state = display_state()
         if (
             self.mode == "status"
@@ -463,8 +484,6 @@ class StatusDisplay:
         self.last_signature = signature
         if self.mode == "users":
             self.render_users(state)
-        elif self.mode == "pin":
-            self.render_pin()
         elif self.status_page == "inventory":
             self.render_inventory(state)
         else:
@@ -473,7 +492,8 @@ class StatusDisplay:
     def handle_touch(self, x, y, pressed):
         if pressed:
             return
-        state = display_state()
+        if self.mode != "pin":
+            state = display_state()
         if self.mode == "status":
             if self.status_page == "inventory":
                 self.status_page = "main"
@@ -495,6 +515,7 @@ class StatusDisplay:
                 if 0 <= index < len(users):
                     self.selected_user = users[index]
                     self.pin = ""
+                    self.message_until = 0.0
                     self.mode = "pin"
         elif self.mode == "pin":
             if x >= 342:
@@ -524,8 +545,6 @@ class StatusDisplay:
                                 self.pin += digit
                 if 126 <= x < 222 and 253 <= y < 310 and len(self.pin) < 32:
                     self.pin += "0"
-        self.last_signature = None
-
     def run(self):
         self.display.initialize()
         try:

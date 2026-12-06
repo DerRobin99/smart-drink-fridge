@@ -4,12 +4,18 @@ from utils.render import get_language
 
 from flask import Blueprint, flash, redirect, send_from_directory
 
-from backup import create_managed_backup, restore_backup
+from backup import create_managed_backup, managed_backup_file, restore_backup, validate_backup_path
+from pathlib import Path
 from database import DB, get_setting
 from utils.auth import settings_admin_required
 
 
 backup_bp = Blueprint("backups", __name__)
+
+
+def _backup_file(filename):
+    root = validate_backup_path(get_setting("backup_path", "/data/backups"), writable=False)
+    return root / Path(filename).name
 
 
 @backup_bp.post("/settings/backup/create")
@@ -24,17 +30,15 @@ def backup_create():
 @backup_bp.get("/settings/backup/download/<filename>")
 @settings_admin_required
 def backup_download(filename):
-    backup_path = get_setting("backup_path", "/data/backups")
-    filename = os.path.basename(filename)
-    file_path = os.path.join(backup_path, filename)
+    file_path = _backup_file(filename)
 
-    if not os.path.isfile(file_path):
+    if not managed_backup_file(file_path):
         flash(translate("backup_not_found", get_language()), "error")
         return redirect("/einstellungen#backup")
 
     return send_from_directory(
-        backup_path,
-        filename,
+        file_path.parent,
+        file_path.name,
         as_attachment=True,
     )
 
@@ -42,11 +46,9 @@ def backup_download(filename):
 @backup_bp.post("/settings/backup/delete/<filename>")
 @settings_admin_required
 def backup_delete(filename):
-    backup_path = get_setting("backup_path", "/data/backups")
-    filename = os.path.basename(filename)
-    file_path = os.path.join(backup_path, filename)
+    file_path = _backup_file(filename)
 
-    if os.path.isfile(file_path):
+    if managed_backup_file(file_path):
         os.remove(file_path)
         flash(translate("backup_deleted_success", get_language()), "success")
     else:
@@ -58,11 +60,8 @@ def backup_delete(filename):
 @backup_bp.post("/settings/backup/restore/<filename>")
 @settings_admin_required
 def backup_restore(filename):
-    backup_path = get_setting("backup_path", "/data/backups")
-    filename = os.path.basename(filename)
-
-    backup_file = os.path.join(backup_path, filename)
-    if not os.path.isfile(backup_file):
+    backup_file = _backup_file(filename)
+    if not managed_backup_file(backup_file):
         flash(translate("backup_not_found", get_language()), "error")
         return redirect("/einstellungen#backup")
 

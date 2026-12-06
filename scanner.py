@@ -9,7 +9,7 @@ from pyzbar.pyzbar import ZBarSymbol, decode
 from database import init_db
 from scanner_booking import book_barcode
 from scanner_diagnostics import consume_command, frame_path, publish_local_scanner, read_status, write_status
-from scanner_client import poll_command, publish_diagnostics, server_url
+from scanner_client import flush_queue, pending_review_count, poll_command, publish_diagnostics, server_url
 
 FRAMES_BIS_FREIGABE = 5
 BARCODE_TYPEN = [ZBarSymbol.EAN13, ZBarSymbol.EAN8, ZBarSymbol.UPCA, ZBarSymbol.UPCE]
@@ -102,13 +102,19 @@ def run():
     print("Erlaubt: EAN-13, EAN-8, UPC-A, UPC-E")
     print("Barcode vor die Kamera halten ...")
     print("Beenden mit Ctrl+C")
+    consecutive_read_failures = 0
     try:
         while True:
             success, frame = camera.read()
             if not success:
                 print("Fehler beim Lesen der Kamera")
-                write_status(last_error="camera_read_failed", last_error_at=int(time.time()))
+                consecutive_read_failures += 1
+                write_status(running=False, last_error="camera_read_failed", last_error_at=int(time.time()))
+                if consecutive_read_failures >= 10:
+                    raise RuntimeError("Camera unavailable; restart scanner")
+                time.sleep(0.5)
                 continue
+            consecutive_read_failures = 0
             try:
                 process_frame(frame, buzzer, locked, unseen_frames)
             except Exception as exc:
@@ -133,7 +139,8 @@ def run():
             command = consume_command()
             if server_url() and now - last_remote_publish >= 2:
                 try:
-                    publish_diagnostics(read_status(), frame_path())
+                    publish_diagnostics({**read_status(), "offline_review_count": pending_review_count()}, frame_path())
+                    flush_queue(limit=1)
                     command = poll_command() or command
                 except Exception as exc:
                     print(f"Diagnose-Synchronisierung fehlgeschlagen: {exc}", flush=True)

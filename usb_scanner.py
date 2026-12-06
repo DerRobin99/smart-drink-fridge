@@ -13,6 +13,8 @@ from gpiozero import Buzzer
 from database import DB, init_db
 from scanner_booking import _beep, book_barcode
 from scanner_client import (
+    flush_queue,
+    pending_review_count,
     poll_command,
     publish_diagnostics,
     remote_display_state,
@@ -38,7 +40,7 @@ POLL_SECONDS = max(0.2, float(os.environ.get("USB_SCANNER_USER_POLL_SECONDS", "1
 
 
 def find_device(configured=DEVICE):
-    """Return a stable configured path or auto-detect a single HID keyboard."""
+    """Return a configured path or a uniquely identified barcode scanner."""
     if configured:
         path = Path(configured)
         if path.exists():
@@ -49,14 +51,9 @@ def find_device(configured=DEVICE):
     for pattern in ("*barcode*-event-kbd", "*scanner*-event-kbd", "*TOT2D*-event-kbd"):
         preferred.extend(glob.glob(f"/dev/input/by-id/{pattern}"))
     candidates = sorted(set(preferred))
-    if not candidates:
-        candidates = sorted(glob.glob("/dev/input/by-id/*-event-kbd"))
     if len(candidates) == 1:
         return candidates[0]
     if not candidates:
-        events = sorted(glob.glob("/dev/input/event*"))
-        if len(events) == 1:
-            return events[0]
         raise FileNotFoundError("Kein eindeutiger USB-HID-Scanner gefunden.")
     raise RuntimeError(
         "Mehrere HID-Tastaturen gefunden; USB_SCANNER_DEVICE muss gesetzt werden: "
@@ -141,7 +138,12 @@ def read_one_barcode(device, deadline):
             events = poller.poll(min(500, max(1, int((deadline - time.time()) * 1000))))
             if not events:
                 continue
-            pending += os.read(stream.fileno(), EVENT.size * 64)
+            if any(flags & (select.POLLERR | select.POLLHUP | select.POLLNVAL) for _, flags in events):
+                raise OSError("USB scanner disconnected")
+            data = os.read(stream.fileno(), EVENT.size * 64)
+            if not data:
+                raise OSError("USB scanner returned EOF")
+            pending += data
             barcodes, barcode_buffer, pending = decode_events(pending, barcode_buffer)
             if barcodes:
                 return barcodes[0]
@@ -182,11 +184,15 @@ def run():
                 command = consume_command()
                 if server_url() and now - last_publish >= 2:
                     try:
-                        publish_diagnostics(read_status())
+                        publish_diagnostics({**read_status(), "offline_review_count": pending_review_count()})
+                        flush_queue(limit=1)
                         command = poll_command() or command
                     except Exception as exc:
                         print(f"Diagnose-Synchronisierung fehlgeschlagen: {exc}", flush=True)
                     last_publish = now
+                if command and command.get("type") == "sound":
+                    count = {"success": 1, "warning": 2, "error": 3}.get(command.get("pattern"), 2)
+                    _beep(buzzer, count=count)
                 if current_session is None:
                     # The current v1.10 server does not expose the expiry value.
                     # Seeing the logged-out state resets the consumed session so
@@ -216,7 +222,13 @@ def run():
                 print(f"Scanner für Benutzer freigegeben: {device}", flush=True)
                 ean = read_one_barcode(device, deadline)
                 if ean:
-                    successful = book_barcode(ean, buzzer=buzzer)
+                    if session_key(user_state()) != current_session:
+                        signal_blocked_scan(ean, buzzer)
+                        continue
+                    if isinstance(current_session, tuple):
+                        successful = book_barcode(ean, buzzer=buzzer, expected_session=current_session)
+                    else:
+                        successful = book_barcode(ean, buzzer=buzzer)
                     write_status(
                         waiting_for_barcode=False,
                         last_scan_at=int(time.time()),

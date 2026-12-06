@@ -4,7 +4,7 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN, DEFAULT_PORT
+from .const import DOMAIN, DEFAULT_PORT, server_url
 
 
 class SmartDrinkFridgeConfigFlow(
@@ -15,14 +15,14 @@ class SmartDrinkFridgeConfigFlow(
 
     VERSION = 1
 
-    async def _validate_connection(self, host, port):
+    async def _validate_connection(self, host, port, use_https=False):
         """Validate connection to Smart Drink Fridge."""
 
         session = async_get_clientsession(self.hass)
 
         try:
             async with session.get(
-                f"http://{host}:{port}/api/status",
+                server_url(host, port, use_https) / "api/status",
                 timeout=5,
             ) as response:
                 if response.status != 200:
@@ -47,7 +47,8 @@ class SmartDrinkFridgeConfigFlow(
             host = user_input[CONF_HOST]
             port = user_input[CONF_PORT]
 
-            data = await self._validate_connection(host, port)
+            use_https = user_input.get("https", False)
+            data = await self._validate_connection(host, port, use_https)
 
             if data is None:
                 errors["base"] = "cannot_connect"
@@ -60,6 +61,7 @@ class SmartDrinkFridgeConfigFlow(
                     data={
                         CONF_HOST: host,
                         CONF_PORT: port,
+                        "https": use_https,
                     },
                 )
 
@@ -68,6 +70,7 @@ class SmartDrinkFridgeConfigFlow(
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_HOST): str,
+                    vol.Optional("https", default=False): bool,
                     vol.Required(
                         CONF_PORT,
                         default=DEFAULT_PORT,

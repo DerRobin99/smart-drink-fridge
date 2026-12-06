@@ -106,7 +106,9 @@ def mobile_login():
     remote_address = request.remote_addr or "unknown"
     if not _login_allowed(remote_address):
         return jsonify(ok=False, error="rate_limited"), 429
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
     login_name = str(data.get("login_name", "")).strip()
     password = str(data.get("password", ""))
     if not login_name or not password or len(login_name) > 120 or len(password) > 512:
@@ -206,7 +208,7 @@ def mobile_statistics(user):
                COUNT(*) AS bookings,
                COUNT(DISTINCT date(zeitpunkt)) AS active_days
         FROM buchungen
-        WHERE benutzer_id=? AND menge<0 AND storniert=0 AND quelle!='storno'
+        WHERE benutzer_id=? AND menge<0 AND storniert=0 AND quelle NOT IN ('storno', 'inventory-correction')
         """,
         (user["id"],),
     ).fetchone()
@@ -216,7 +218,7 @@ def mobile_statistics(user):
                COALESCE(SUM(-menge*COALESCE(einzelpreis_cent,0)),0) AS cost_cent,
                COALESCE(waehrung,'EUR') AS currency
         FROM buchungen
-        WHERE benutzer_id=? AND menge<0 AND storniert=0 AND quelle!='storno'
+        WHERE benutzer_id=? AND menge<0 AND storniert=0 AND quelle NOT IN ('storno', 'inventory-correction')
         GROUP BY produkt,COALESCE(waehrung,'EUR') ORDER BY drinks DESC
         """,
         (user["id"],),
@@ -225,7 +227,7 @@ def mobile_statistics(user):
         """
         SELECT date(zeitpunkt) AS day,COALESCE(-SUM(menge),0) AS drinks
         FROM buchungen
-        WHERE benutzer_id=? AND menge<0 AND storniert=0 AND quelle!='storno'
+        WHERE benutzer_id=? AND menge<0 AND storniert=0 AND quelle NOT IN ('storno', 'inventory-correction')
           AND zeitpunkt>=datetime('now','localtime','-30 days')
         GROUP BY date(zeitpunkt) ORDER BY day
         """,
@@ -238,9 +240,14 @@ def mobile_statistics(user):
 @mobile_api_bp.post("/api/mobile/v1/book")
 @mobile_auth_required
 def mobile_book(user):
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
     ean = str(data.get("ean", "")).strip()
     if not ean or len(ean) > 128:
+        return jsonify(ok=False, error="invalid_request"), 400
+    event_id = request.headers.get("Idempotency-Key") or data.get("event_id")
+    if event_id is not None and (not isinstance(event_id, str) or not 1 <= len(event_id.strip()) <= 100):
         return jsonify(ok=False, error="invalid_request"), 400
     result = book_barcode(
         ean,
@@ -248,6 +255,7 @@ def mobile_book(user):
         return_details=True,
         user_id=user["id"],
         user_name=user["name"],
+        event_id=f"mobile:{user['id']}:{event_id.strip()}" if event_id else None,
     )
     return jsonify(result), 200 if result.get("ok") else 422
 
@@ -257,7 +265,9 @@ def mobile_book(user):
 def mobile_shopping_list(user):
     conn = get_db()
     if request.method == "POST":
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(ok=False, error="invalid_request"), 400
         title = str(data.get("title", "")).strip()
         try:
             quantity = max(1, min(999, int(data.get("quantity", 1))))
@@ -282,7 +292,9 @@ def mobile_shopping_list(user):
 @mobile_api_bp.patch("/api/mobile/v1/shopping-list/<int:item_id>")
 @mobile_auth_required
 def mobile_shopping_update(user, item_id):
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
     completed = 1 if data.get("completed") else 0
     conn = get_db()
     cursor = conn.execute(
@@ -307,7 +319,9 @@ def mobile_shopping_delete(user, item_id):
 @mobile_api_bp.post("/api/mobile/v1/push-device")
 @mobile_auth_required
 def mobile_push_device(user):
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="invalid_request"), 400
     token = str(data.get("token", "")).strip().lower()
     environment = str(data.get("environment", "development")).strip().lower()
     enabled = 1 if data.get("enabled", True) else 0

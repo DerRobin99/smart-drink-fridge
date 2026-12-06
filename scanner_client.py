@@ -1,5 +1,6 @@
 """Remote scanner client with an idempotent local offline queue."""
 
+import fcntl
 import json
 import os
 import secrets
@@ -89,6 +90,19 @@ def ensure_pairing():
     url = server_url()
     if not url or scanner_token():
         return bool(scanner_token())
+    lock_path = credentials_path().with_suffix(".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        if scanner_token():
+            return True
+        return _pair(url)
+
+
+def _pair(url):
     values = _credentials()
     secret = values.get("pairing_secret") or secrets.token_urlsafe(32)
     scanner_id = os.environ.get("SCANNER_ID", "").strip()
@@ -141,6 +155,8 @@ def _send(event):
         headers={"Authorization": f"Bearer {scanner_token()}"},
         timeout=5,
     )
+    if response.status_code == 422:
+        return response.json()
     response.raise_for_status()
     return response.json()
 
@@ -219,9 +235,37 @@ def remote_display_login(user_id, pin, duration_seconds=120):
 
 def _read_queue():
     try:
-        return [json.loads(line) for line in queue_path().read_text().splitlines() if line.strip()]
-    except (OSError, ValueError):
+        lines = queue_path().read_text(errors="replace").splitlines()
+    except FileNotFoundError:
         return []
+    events = []
+    damaged = []
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict) or not event.get("event_id"):
+                raise ValueError("invalid event")
+        except ValueError:
+            damaged.append(line)
+        else:
+            events.append(event)
+    if damaged:
+        review_path = queue_path().with_suffix(".review.jsonl")
+        with review_path.open("a", encoding="utf-8") as review:
+            for line in damaged:
+                review.write(json.dumps({"error": "invalid_queue_line", "line": line}) + "\n")
+        _write_queue(events)
+    return events
+
+
+def pending_review_count():
+    try:
+        with queue_path().with_suffix(".review.jsonl").open(encoding="utf-8") as review:
+            return sum(1 for line in review if line.strip())
+    except FileNotFoundError:
+        return 0
 
 
 def _write_queue(events):
@@ -235,25 +279,34 @@ def _write_queue(events):
     temporary.replace(path)
 
 
-def flush_queue():
-    remaining = []
+def flush_queue(limit=2):
+    events = _read_queue()
     delivered = []
-    for event in _read_queue():
+    for event in events[:limit]:
         try:
-            delivered.append(_send(event))
+            details = _send({**event, "offline": True})
         except requests.RequestException:
-            remaining.append(event)
-    _write_queue(remaining)
+            break
+        if not details.get("ok"):
+            # Keep unresolved events locally for review, separately from retries.
+            path = queue_path().with_suffix(".review.jsonl")
+            with path.open("a", encoding="utf-8") as review:
+                review.write(json.dumps({"event": event, "result": details}) + "\n")
+        delivered.append(details)
+    if delivered:
+        _write_queue(events[len(delivered):])
     return delivered
 
 
-def remote_book_barcode(ean):
-    flush_queue()
+def remote_book_barcode(ean, expected_session=None):
     event = _event(ean)
+    if expected_session is not None:
+        event["expected_session"] = list(expected_session)
     try:
-        return _send(event)
+        details = _send(event)
     except requests.RequestException:
         events = _read_queue()
         events.append(event)
         _write_queue(events)
         return {"ok": False, "queued": True, "error": "server_unreachable"}
+    return details

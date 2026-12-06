@@ -52,6 +52,7 @@ try:
                ('invalid-action', 1, 1, 'other')
         """
     )
+    conn.execute("INSERT INTO standort_bestaende SELECT id, 1, bestand, mindestbestand, sollbestand FROM produkte")
     conn.commit()
     conn.close()
 
@@ -77,6 +78,7 @@ try:
     conn.execute("UPDATE einstellungen SET wert = '1' WHERE schluessel = 'benutzerkonten_aktiv'")
     conn.execute("UPDATE einstellungen SET wert = '1' WHERE schluessel = 'scanner_benutzer_erforderlich'")
     conn.execute("UPDATE produkte SET bestand = 3 WHERE id = 1")
+    conn.execute("UPDATE standort_bestaende SET bestand = 3 WHERE produkt_id = 1 AND standort_id = 1")
     conn.commit()
     conn.close()
     assert scanner_booking.book_barcode("remove-low", buzzer) is False

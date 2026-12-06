@@ -297,7 +297,7 @@ def statistik():
                 FROM buchungen
                 WHERE menge < 0
                   AND storniert = 0
-                  AND quelle != 'storno'
+                  AND quelle NOT IN ('storno', 'inventory-correction')
                   AND date(zeitpunkt) = date(
                       'now',
                       'localtime'
@@ -316,7 +316,7 @@ def statistik():
                 FROM buchungen
                 WHERE menge < 0
                   AND storniert = 0
-                  AND quelle != 'storno'
+                  AND quelle NOT IN ('storno', 'inventory-correction')
                   AND zeitpunkt >= datetime(
                       'now',
                       'localtime',
@@ -337,7 +337,7 @@ def statistik():
                 FROM buchungen
                 WHERE menge < 0
                   AND storniert = 0
-                  AND quelle != 'storno'
+                  AND quelle NOT IN ('storno', 'inventory-correction')
                 """
             ).fetchone()
 
@@ -428,7 +428,7 @@ def statistik():
             FROM buchungen
             WHERE menge > 0
               AND storniert = 0
-              AND quelle != 'storno'
+              AND quelle NOT IN ('storno', 'inventory-correction')
               {period_clause}
             GROUP BY COALESCE(waehrung, 'EUR')
             """,
@@ -446,7 +446,7 @@ def statistik():
             FROM buchungen
             WHERE menge < 0
               AND storniert = 0
-              AND quelle != 'storno'
+              AND quelle NOT IN ('storno', 'inventory-correction')
               {period_clause}
             GROUP BY COALESCE(waehrung, 'EUR')
             """,
@@ -481,7 +481,7 @@ def statistik():
                     CASE
                         WHEN b.menge < 0
                          AND b.storniert = 0
-                         AND b.quelle != 'storno'
+                         AND b.quelle NOT IN ('storno', 'inventory-correction')
                          AND b.zeitpunkt >= datetime(
                              'now',
                              'localtime',
@@ -494,10 +494,8 @@ def statistik():
                 0
             ) AS consumed_30_days
         FROM produkte p
-        LEFT JOIN produkt_barcodes pb
-          ON pb.produkt_id = p.id
         LEFT JOIN buchungen b
-          ON b.ean = pb.ean
+          ON COALESCE(b.produkt_id, (SELECT pb.produkt_id FROM produkt_barcodes pb WHERE pb.ean=b.ean)) = p.id
         GROUP BY p.id, p.name, p.marke, p.bestand
         ORDER BY p.bestand ASC, p.name
         """
@@ -555,13 +553,11 @@ def statistik():
                 ) AS kosten_cent,
                 COALESCE(b.waehrung, 'EUR') AS waehrung
             FROM buchungen b
-            JOIN produkt_barcodes pb
-              ON pb.ean = b.ean
             JOIN produkte p
-              ON p.id = pb.produkt_id
+              ON p.id = COALESCE(b.produkt_id, (SELECT pb.produkt_id FROM produkt_barcodes pb WHERE pb.ean=b.ean))
             WHERE b.menge < 0
               AND b.storniert = 0
-              AND b.quelle != 'storno'
+              AND b.quelle NOT IN ('storno', 'inventory-correction')
             GROUP BY
                 p.id,
                 p.name,
@@ -587,7 +583,7 @@ def statistik():
             FROM buchungen
             WHERE menge < 0
               AND storniert = 0
-              AND quelle != 'storno'
+              AND quelle NOT IN ('storno', 'inventory-correction')
             GROUP BY
                 date(zeitpunkt),
                 COALESCE(waehrung, 'EUR')
@@ -612,13 +608,11 @@ def statistik():
                 ) AS kosten_cent,
                 COALESCE(b.waehrung, 'EUR') AS waehrung
             FROM buchungen b
-            JOIN produkt_barcodes pb
-              ON pb.ean = b.ean
             JOIN produkte p
-              ON p.id = pb.produkt_id
+              ON p.id = COALESCE(b.produkt_id, (SELECT pb.produkt_id FROM produkt_barcodes pb WHERE pb.ean=b.ean))
             WHERE b.menge < 0
               AND b.storniert = 0
-              AND b.quelle != 'storno'
+              AND b.quelle NOT IN ('storno', 'inventory-correction')
               AND b.zeitpunkt >= datetime(
                   'now',
                   'localtime',
@@ -650,7 +644,7 @@ def statistik():
             FROM buchungen
             WHERE menge < 0
               AND storniert = 0
-              AND quelle != 'storno'
+              AND quelle NOT IN ('storno', 'inventory-correction')
               AND zeitpunkt >= datetime(
                   'now',
                   'localtime',
@@ -680,7 +674,7 @@ def statistik():
                 CASE
                     WHEN b.menge < 0
                      AND b.storniert = 0
-                     AND b.quelle != 'storno'
+                     AND b.quelle NOT IN ('storno', 'inventory-correction')
                     THEN b.menge
                     ELSE 0
                 END

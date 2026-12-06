@@ -153,6 +153,8 @@ _brand_logo_cache = {}
 
 
 def get_brand_logo(marke):
+    if os.getenv("BRAND_LOGO_LOOKUP_ENABLED", "false").lower() not in {"1", "true", "yes", "on"}:
+        return None
     if not marke:
         return None
 
@@ -394,28 +396,23 @@ if __name__ == "__main__":
 
     # Determine the real LAN IP instead of relying on hostname resolution,
     # which may return a loopback address such as 127.0.1.1.
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    zeroconf = None
     try:
-        sock.connect(("8.8.8.8", 80))
-        ip_address = sock.getsockname()[0]
-    finally:
-        sock.close()
-
-    zeroconf = Zeroconf()
-
-    service_info = ServiceInfo(
-        "_smartfridge._tcp.local.",
-        f"{hostname}._smartfridge._tcp.local.",
-        addresses=[socket.inet_aton(ip_address)],
-        port=5000,
-        properties={
-            "name": "Smart Drink Fridge",
-            "version": CURRENT_VERSION,
-        },
-        server=f"{hostname}.local.",
-    )
-
-    zeroconf.register_service(service_info)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            ip_address = sock.getsockname()[0]
+        zeroconf = Zeroconf()
+        service_info = ServiceInfo(
+            "_smartfridge._tcp.local.",
+            f"{hostname}._smartfridge._tcp.local.",
+            addresses=[socket.inet_aton(ip_address)],
+            port=5000,
+            properties={"name": "Smart Drink Fridge", "version": CURRENT_VERSION},
+            server=f"{hostname}.local.",
+        )
+        zeroconf.register_service(service_info)
+    except Exception:
+        app.logger.exception("Optional scanner discovery could not start")
 
     try:
         app.run(
@@ -424,5 +421,5 @@ if __name__ == "__main__":
             debug=False
         )
     finally:
-        zeroconf.unregister_service(service_info)
-        zeroconf.close()
+        if zeroconf is not None:
+            zeroconf.close()

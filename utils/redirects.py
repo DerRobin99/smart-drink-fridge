@@ -12,7 +12,10 @@ def is_safe_local_url(target: str) -> bool:
     if not target or any(ord(character) < 32 for character in target):
         return False
 
-    parsed = urlsplit(target)
+    try:
+        parsed = urlsplit(target)
+    except ValueError:
+        return False
     if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
         return False
 

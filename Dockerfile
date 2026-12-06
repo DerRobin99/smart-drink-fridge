@@ -38,7 +38,11 @@ RUN --mount=type=bind,from=builder,source=/tmp/wheels,target=/tmp/wheels \
     --find-links=/tmp/wheels \
     -r requirements.txt
 
-COPY . .
+COPY *.py ./
+COPY routes/ routes/
+COPY utils/ utils/
+COPY static/ static/
+COPY translations/ translations/
 
 RUN cp -a translations translations-bundled \
     && mkdir -p /data

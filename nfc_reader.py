@@ -1,6 +1,7 @@
 import subprocess
 import time
 from pathlib import Path
+import requests
 
 from smartcard.Exceptions import CardConnectionException, NoCardException
 from smartcard.System import readers
@@ -44,9 +45,16 @@ def activate_uid(uid):
                 print("NFC-Chip für Benutzerkonto eingelesen.", flush=True)
             else:
                 print(f"NFC-Anmeldung abgelehnt: {status}", flush=True)
-        except Exception as exc:
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code in {404, 409}:
+                print("NFC-Anmeldung abgelehnt.", flush=True)
+                return True
             print(f"NFC-Server nicht erreichbar: {exc}", flush=True)
-        return
+            return False
+        except requests.RequestException as exc:
+            print(f"NFC-Server nicht erreichbar: {exc}", flush=True)
+            return False
+        return True
     if capture_rfid_enrollment(uid):
         print("NFC-Chip für Benutzerkonto eingelesen.", flush=True)
         return
@@ -130,7 +138,9 @@ def run():
                 uid = read_uid(reader)
                 now = time.monotonic()
                 if uid != last_uid or now - last_seen > 3:
-                    activate_uid(uid)
+                    if activate_uid(uid) is False:
+                        time.sleep(2)
+                        continue
                 last_uid = uid
                 last_seen = now
                 time.sleep(0.4)

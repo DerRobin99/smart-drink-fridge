@@ -121,8 +121,8 @@ assert remote == {"uid": "01ABFF"}
 for status in ("enrolled", "denied"):
     nfc_reader.remote_activate_uid = lambda uid, value=status: {"status": value}
     nfc_reader.activate_uid("01ABFF")
-nfc_reader.remote_activate_uid = Mock(side_effect=RuntimeError("offline"))
-nfc_reader.activate_uid("01ABFF")
+nfc_reader.remote_activate_uid = Mock(side_effect=nfc_reader.requests.ConnectionError("offline"))
+assert nfc_reader.activate_uid("01ABFF") is False
 
 # Reader discovery retries both a missing PC/SC context and an empty reader list.
 reader_results = iter([

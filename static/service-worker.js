@@ -1,6 +1,5 @@
-const CACHE_NAME = "smart-drink-fridge-v5";
+const CACHE_NAME = "smart-drink-fridge-v6";
 const APP_SHELL = [
-  "/",
   "/static/manifest.webmanifest",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
@@ -20,7 +19,7 @@ self.addEventListener("activate", (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key.startsWith("smart-drink-fridge-") && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       ))
       .then(() => self.clients.claim())
@@ -42,25 +41,15 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME)
-              .then((cache) => cache.put(request, copy));
-          }
-
-          return response;
-        })
-        .catch(async () => (
-          await caches.match(request)
-          || await caches.match("/")
-        ))
+      fetch(request).catch(() => new Response("Smart Drink Fridge is offline.", {
+        status: 503,
+        headers: {"Content-Type": "text/plain; charset=utf-8"}
+      }))
     );
     return;
   }
 
-  if (url.pathname.startsWith("/static/")) {
+  if (APP_SHELL.includes(url.pathname) && !url.search) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const refreshed = fetch(request)

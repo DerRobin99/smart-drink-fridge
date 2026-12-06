@@ -1,6 +1,6 @@
 """Ensure every shipped language is complete and regional codes work."""
 
-import os
+from pathlib import Path
 import sys
 
 sys.path.insert(0, "/app")
@@ -16,6 +16,16 @@ available = set(available_languages())
 assert expected <= available, expected - available
 reference_keys = set(load_translations("en"))
 for language in expected:
+    source = Path(__file__).resolve().parents[1] / "translations" / f"{language}.lang"
+    if not source.exists():
+        source = Path("/app/translations") / source.name
+    seen = {}
+    for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+        if line.lstrip().startswith("#") or "=" not in line:
+            continue
+        key = line.split("=", 1)[0].strip()
+        assert key not in seen, f"{source}:{number}: duplicate {key} (first at {seen.get(key)})"
+        seen[key] = number
     translations = load_translations(language)
     assert set(translations) == reference_keys, language
     assert translations["language_name"]

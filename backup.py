@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import threading
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -26,7 +28,7 @@ _scheduler_lock = threading.Lock()
 _backup_operation_lock = threading.Lock()
 
 
-def validate_backup_path(backup_dir: str | Path) -> Path:
+def validate_backup_path(backup_dir: str | Path, *, writable=True) -> Path:
     path = Path(backup_dir).expanduser().resolve()
 
     if not any(path == root or root in path.parents for root in ALLOWED_BACKUP_ROOTS):
@@ -34,22 +36,33 @@ def validate_backup_path(backup_dir: str | Path) -> Path:
             "Backup-Pfad muss unter /data oder /host-mnt liegen."
         )
 
+    if not writable:
+        return path
     path.mkdir(parents=True, exist_ok=True)
 
     if not path.is_dir():
         raise ValueError("Backup-Pfad ist kein Verzeichnis.")
 
-    test_file = path / ".backup_write_test"
-
     try:
-        test_file.write_text("ok", encoding="utf-8")
-        test_file.unlink()
+        with tempfile.TemporaryFile(dir=path):
+            pass
     except OSError as exc:
         raise PermissionError(
             f"Backup-Pfad ist nicht beschreibbar: {exc}"
         ) from exc
 
     return path
+
+
+def managed_backup_file(path, database_path=None):
+    database = Path(database_path or DB).resolve()
+    return (
+        not path.is_symlink()
+        and path.resolve() != database
+        and re.fullmatch(r"smart-drink-fridge_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d{6})?\.db", path.name)
+        and path.is_file()
+        and not (database.is_file() and path.samefile(database))
+    )
 
 
 def test_backup_path(backup_dir: str | Path) -> dict:
@@ -98,26 +111,32 @@ def create_backup(
         )
 
     integrity_ok, integrity_message = check_database(database)
+    if not integrity_ok:
+        raise ValueError(f"Quelldatenbank ist beschädigt: {integrity_message}")
 
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
     destination = destination_dir / f"smart-drink-fridge_{timestamp}.db"
+    partial = destination.with_suffix(".partial")
 
     source_connection = sqlite3.connect(
         f"file:{database}?mode=ro",
         uri=True,
         timeout=30,
     )
-    destination_connection = sqlite3.connect(destination)
-
     try:
-        source_connection.backup(destination_connection)
+        destination_connection = sqlite3.connect(partial)
+        try:
+            source_connection.backup(destination_connection)
+        finally:
+            destination_connection.close()
+        integrity_ok, integrity_message = check_database(partial)
+        if not integrity_ok:
+            raise ValueError(f"Sicherung ist beschädigt: {integrity_message}")
+        partial.replace(destination)
     except Exception:
-        destination_connection.close()
-        source_connection.close()
-        destination.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
         raise
-    else:
-        destination_connection.close()
+    finally:
         source_connection.close()
 
     if not destination.is_file() or destination.stat().st_size == 0:
@@ -138,11 +157,11 @@ def create_backup(
 def list_backups(
     backup_dir: str | Path = "/data/backups",
 ) -> list[dict]:
-    path = validate_backup_path(backup_dir)
+    path = validate_backup_path(backup_dir, writable=False)
     backups = []
 
     for file in path.glob("*.db"):
-        if not file.is_file():
+        if not managed_backup_file(file):
             continue
 
         stat = file.stat()
@@ -176,7 +195,7 @@ def cleanup_backups(
         for protected_path in (protected_paths or set())
     }
     files = sorted(
-        (file for file in path.glob("*.db") if file.is_file()),
+        (file for file in path.glob("*.db") if managed_backup_file(file)),
         key=lambda file: file.stat().st_mtime,
         reverse=True,
     )
@@ -197,7 +216,9 @@ def cleanup_backups(
 
     deleted = []
 
-    for file in delete_files - protected:
+    for file in delete_files:
+        if file.resolve() in protected or not managed_backup_file(file):
+            continue
         file.unlink(missing_ok=True)
         deleted.append(file.name)
 
@@ -353,6 +374,23 @@ def restore_backup(
             if not integrity or integrity[0] != "ok":
                 raise ValueError("Backup-Datenbank ist beschädigt.")
 
+            expected = sqlite3.connect(destination_path)
+            try:
+                tables = expected.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+                for (table,) in tables:
+                    current_columns = {row[0] for row in expected.execute(
+                        "SELECT name FROM pragma_table_info(?)", (table,)
+                    )}
+                    backup_columns = {row[0] for row in source.execute(
+                        "SELECT name FROM pragma_table_info(?)", (table,)
+                    )}
+                    if not current_columns <= backup_columns:
+                        raise ValueError(f"Backup-Schema ist nicht kompatibel: {table}")
+            finally:
+                expected.close()
+
             backup_path = get_setting("backup_path", "/data/backups")
             schedule = backup_schedule()
             pre_restore = create_backup(
@@ -376,9 +414,6 @@ def restore_backup(
         finally:
             source.close()
 
-    for suffix in ("-wal", "-shm"):
-        Path(f"{destination_path}{suffix}").unlink(missing_ok=True)
-
     return pre_restore
 
 
@@ -390,14 +425,16 @@ def run_scheduled_backup(now: datetime | None = None) -> dict | None:
 
 
 def _backup_scheduler_loop(poll_seconds: int = 30) -> None:
+    delay = poll_seconds
     while True:
         try:
             run_scheduled_backup()
+            delay = poll_seconds
         except Exception:
             # The detailed error is persisted by create_managed_backup and is
             # visible in settings. The loop must survive transient failures.
-            pass
-        time.sleep(poll_seconds)
+            delay = min(max(delay * 2, 60), 3600)
+        time.sleep(delay)
 
 
 def start_backup_scheduler() -> bool:

@@ -91,6 +91,7 @@ def send_mobile_push(event, title, message, user_id=None):
                         reason = ""
                     if response.status_code in {400, 410} and reason in {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"}:
                         conn.execute("UPDATE mobile_push_devices SET aktiviert=0 WHERE id=?", (device["id"],))
+                        conn.commit()
         conn.commit()
         return {"sent": sent, "failed": failed, "reason": "sent" if sent else "no_recipients"}
     finally:

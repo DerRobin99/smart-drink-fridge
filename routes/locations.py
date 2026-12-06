@@ -147,7 +147,7 @@ def create_location():
 @locations_bp.post("/einstellungen/standorte/config")
 @admin_required
 def location_config():
-    location_id = int(request.form.get("default_location_id", "1"))
+    location_id = _form_int("default_location_id", "1")
     scope = request.form.get("shopping_list_scope", "shared")
     if scope not in {"shared", "separate"}:
         abort(400)
@@ -166,7 +166,7 @@ def location_config():
 def create_scanner():
     name = request.form.get("name", "").strip()
     scanner_id = request.form.get("scanner_id", "").strip()
-    location_id = int(request.form.get("location_id", "0"))
+    location_id = _form_int("location_id", "0")
     if not name or not re.fullmatch(r"[A-Za-z0-9._-]{2,64}", scanner_id):
         abort(400)
     token = secrets.token_urlsafe(32)
@@ -174,6 +174,9 @@ def create_scanner():
     conn = get_db()
     try:
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM standorte WHERE id=? AND aktiv=1", (location_id,)).fetchone():
+                abort(400)
             conn.execute(
                 "INSERT INTO scanner_geraete (scanner_id, name, standort_id, api_token_hash) VALUES (?, ?, ?, ?)",
                 (scanner_id, name, location_id, digest),
@@ -247,7 +250,21 @@ def approve_scanner_pairing(scanner_id):
     return redirect("/einstellungen/standorte")
 
 
+def _form_int(name, default=None):
+    try:
+        return int(request.form.get(name, default))
+    except (TypeError, ValueError):
+        abort(400)
+
+
 def _ensure_stock(conn, product_id, location_id):
+    valid = conn.execute(
+        """SELECT 1 FROM produkte CROSS JOIN standorte
+           WHERE produkte.id=? AND standorte.id=? AND standorte.aktiv=1""",
+        (product_id, location_id),
+    ).fetchone()
+    if not valid:
+        abort(400)
     conn.execute(
         "INSERT OR IGNORE INTO standort_bestaende (produkt_id, standort_id) VALUES (?, ?)",
         (product_id, location_id),
@@ -257,8 +274,8 @@ def _ensure_stock(conn, product_id, location_id):
 @locations_bp.post("/einstellungen/standorte/bestand")
 @admin_required
 def update_location_stock():
-    product_id = int(request.form["product_id"]); location_id = int(request.form["location_id"])
-    stock = max(0, int(request.form["stock"])); minimum = max(0, int(request.form["minimum"])); target = max(0, int(request.form["target"]))
+    product_id = _form_int("product_id"); location_id = _form_int("location_id")
+    stock = max(0, _form_int("stock")); minimum = max(0, _form_int("minimum")); target = max(0, _form_int("target"))
     conn = get_db()
     with conn:
         _ensure_stock(conn, product_id, location_id)
@@ -271,11 +288,13 @@ def update_location_stock():
 @locations_bp.post("/einstellungen/standorte/umlagern")
 @admin_required
 def transfer_stock():
-    product_id = int(request.form["product_id"]); source = int(request.form["from_location_id"]); target = int(request.form["to_location_id"]); quantity = max(1, int(request.form["quantity"]))
+    product_id = _form_int("product_id"); source = _form_int("from_location_id"); target = _form_int("to_location_id"); quantity = max(1, _form_int("quantity"))
     if source == target:
         abort(400)
     conn = get_db()
-    _ensure_stock(conn, product_id, source); _ensure_stock(conn, product_id, target)
+    conn.execute("BEGIN IMMEDIATE")
+    _ensure_stock(conn, product_id, source)
+    _ensure_stock(conn, product_id, target)
     available = conn.execute("SELECT bestand FROM standort_bestaende WHERE produkt_id=? AND standort_id=?", (product_id, source)).fetchone()[0]
     if available < quantity:
         conn.close(); abort(409)

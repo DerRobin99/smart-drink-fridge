@@ -27,6 +27,8 @@ def _language_files(directory: Path) -> Dict[str, Path]:
     trusted_root = directory.resolve()
     language_files = {}
     for file in directory.glob("*.lang"):
+        if file.name.startswith("."):
+            continue
         resolved_file = file.resolve()
         if file.is_file() and resolved_file.parent == trusted_root:
             language_files[file.stem] = resolved_file
@@ -137,7 +139,7 @@ def translate(text: str, language: str) -> str:
 def invert_translations(lang="de"):
     return {
         value: key
-        for key, value in TRANSLATIONS.get(lang, {}).items()
+        for key, value in load_translations(lang).items()
     }
 
 

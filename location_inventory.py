@@ -2,7 +2,16 @@ import os
 
 
 def resolve_location(conn, scanner_id=None, location_id=None):
-    scanner_id = scanner_id or os.environ.get("SCANNER_ID", "").strip()
+    if scanner_id is None:
+        scanner_id = os.environ.get("SCANNER_ID", "").strip()
+    if location_id is not None:
+        location = conn.execute(
+            "SELECT id AS location_id, name AS location_name FROM standorte WHERE id=? AND aktiv=1",
+            (location_id,),
+        ).fetchone()
+        if not location:
+            raise ValueError("unknown or inactive location")
+        return {"scanner_id": scanner_id or None, "scanner_name": None, **dict(location)}
     if scanner_id:
         scanner = conn.execute(
             """
@@ -15,13 +24,6 @@ def resolve_location(conn, scanner_id=None, location_id=None):
         ).fetchone()
         if scanner:
             return dict(scanner)
-    if location_id:
-        location = conn.execute(
-            "SELECT id AS location_id, name AS location_name FROM standorte WHERE id=? AND aktiv=1",
-            (location_id,),
-        ).fetchone()
-        if location:
-            return {"scanner_id": scanner_id or None, "scanner_name": None, **dict(location)}
     row = conn.execute(
         "SELECT CAST(wert AS INTEGER) FROM einstellungen WHERE schluessel='default_location_id'"
     ).fetchone()
@@ -42,38 +44,9 @@ def location_stock(conn, product, location_id):
         "SELECT * FROM standort_bestaende WHERE produkt_id=? AND standort_id=?",
         (product["produkt_id"], location_id),
     ).fetchone()
-    if row:
-        default_row = conn.execute(
-            "SELECT CAST(wert AS INTEGER) FROM einstellungen WHERE schluessel='default_location_id'"
-        ).fetchone()
-        if location_id == (default_row[0] if default_row else 1):
-            distributed = conn.execute(
-                "SELECT COALESCE(SUM(bestand),0) FROM standort_bestaende WHERE produkt_id=?",
-                (product["produkt_id"],),
-            ).fetchone()[0]
-            delta = product["bestand"] - distributed
-            if delta and row["bestand"] + delta >= 0:
-                conn.execute(
-                    "UPDATE standort_bestaende SET bestand=bestand+? WHERE produkt_id=? AND standort_id=?",
-                    (delta, product["produkt_id"], location_id),
-                )
-                row = conn.execute(
-                    "SELECT * FROM standort_bestaende WHERE produkt_id=? AND standort_id=?",
-                    (product["produkt_id"], location_id),
-                ).fetchone()
-        return row
-    default_row = conn.execute(
-        "SELECT CAST(wert AS INTEGER) FROM einstellungen WHERE schluessel='default_location_id'"
-    ).fetchone()
-    initial = product["bestand"] if location_id == (default_row[0] if default_row else 1) else 0
-    conn.execute(
-        "INSERT INTO standort_bestaende (produkt_id, standort_id, bestand, mindestbestand, sollbestand) VALUES (?, ?, ?, ?, ?)",
-        (product["produkt_id"], location_id, initial, product["mindestbestand"], product["sollbestand"]),
-    )
-    return conn.execute(
-        "SELECT * FROM standort_bestaende WHERE produkt_id=? AND standort_id=?",
-        (product["produkt_id"], location_id),
-    ).fetchone()
+    return row if row is not None else {
+        "bestand": 0, "mindestbestand": product["mindestbestand"], "sollbestand": product["sollbestand"],
+    }
 
 
 def recalculate_product_stock(conn, product_id):
@@ -103,15 +76,21 @@ def adjust_location_stock(
     ).fetchone()
     if not product:
         raise ValueError("unknown product")
-    stock = location_stock(conn, product, location["location_id"])
-    before = stock["bestand"]
-    after = before + delta
-    if after < 0:
-        raise ValueError("insufficient location stock")
     conn.execute(
-        "UPDATE standort_bestaende SET bestand=? WHERE produkt_id=? AND standort_id=?",
-        (after, product_id, location["location_id"]),
+        """INSERT OR IGNORE INTO standort_bestaende
+           (produkt_id, standort_id, bestand, mindestbestand, sollbestand) VALUES (?, ?, 0, ?, ?)""",
+        (product_id, location["location_id"], product["mindestbestand"], product["sollbestand"]),
     )
+    row = conn.execute(
+        """UPDATE standort_bestaende SET bestand=bestand+?
+           WHERE produkt_id=? AND standort_id=? AND bestand+?>=0
+           RETURNING bestand""",
+        (delta, product_id, location["location_id"], delta),
+    ).fetchone()
+    if row is None:
+        raise ValueError("insufficient location stock")
+    after = row[0]
+    before = after - delta
     total = recalculate_product_stock(conn, product_id)
     return {**location, "before": before, "after": after, "total": total}
 

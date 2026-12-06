@@ -1,5 +1,5 @@
 import requests
-from flask import Blueprint, jsonify, request, redirect
+from flask import Blueprint, current_app, jsonify, request, redirect
 from datetime import datetime
 
 from utils.db import get_db
@@ -12,7 +12,7 @@ from routes.home_assistant import sync_home_assistant_shopping_list_data
 from utils.render import DETAIL_HTML, render_page
 from translation import translate
 from database import get_setting
-from location_inventory import initialize_product_location
+from location_inventory import initialize_product_location, recalculate_product_stock, resolve_location
 
 products_bp = Blueprint("products", __name__)
 
@@ -115,13 +115,6 @@ def produkt_bearbeiten(produkt_id):
     ).strip()
 
     try:
-        bestand = int(
-            request.form.get("bestand", "0")
-        )
-    except ValueError:
-        bestand = 0
-
-    try:
         mindestbestand = int(
             request.form.get("mindestbestand", "0")
         )
@@ -140,7 +133,6 @@ def produkt_bearbeiten(produkt_id):
             f"/produkt/{produkt_id}"
         )
 
-    bestand = max(0, bestand)
     mindestbestand = max(0, mindestbestand)
     sollbestand = max(0, sollbestand)
 
@@ -149,6 +141,8 @@ def produkt_bearbeiten(produkt_id):
 
     conn = get_db()
 
+    conn.execute("BEGIN IMMEDIATE")
+    default_location = resolve_location(conn, scanner_id="")["location_id"]
     conn.execute(
         """
         UPDATE produkte
@@ -156,7 +150,6 @@ def produkt_bearbeiten(produkt_id):
             name = ?,
             marke = ?,
             verpackungsinfo = ?,
-            bestand = ?,
             mindestbestand = ?,
             sollbestand = ?
         WHERE id = ?
@@ -165,13 +158,16 @@ def produkt_bearbeiten(produkt_id):
             name,
             marke,
             verpackungsinfo,
-            bestand,
             mindestbestand,
             sollbestand,
             produkt_id
         )
     )
 
+    conn.execute(
+        "UPDATE standort_bestaende SET mindestbestand=?, sollbestand=? WHERE produkt_id=? AND standort_id=?",
+        (mindestbestand, sollbestand, produkt_id, default_location),
+    )
     conn.commit()
     conn.close()
 
@@ -234,19 +230,20 @@ def produkt_detail(produkt_id):
     # produkt_id-Migration weiterhin sichtbar bleiben.
     basis_where = """
         (
-            ean IN (
+            produkt_id = ? OR (produkt_id IS NULL AND (ean IN (
                 SELECT ean
                 FROM produkt_barcodes
                 WHERE produkt_id = ?
             )
-            OR produkt = ?
+            OR (produkt = ? AND (SELECT COUNT(*) FROM produkte WHERE name = ?) = 1)))
         )
     """
 
     def verbrauch_produkt(modifier=None):
         params = [
             produkt_id,
-            produkt["name"]
+            produkt_id,
+            produkt["name"], produkt["name"]
         ]
 
         zeit_filter = ""
@@ -276,6 +273,7 @@ def produkt_detail(produkt_id):
             FROM buchungen
             WHERE {basis_where}
               AND storniert = 0
+              AND quelle NOT IN ('storno', 'inventory-correction')
               {zeit_filter}
             """,
             params
@@ -300,7 +298,8 @@ def produkt_detail(produkt_id):
 
     params = [
         produkt_id,
-        produkt["name"]
+        produkt_id,
+        produkt["name"], produkt["name"]
     ]
 
     zeit_filter = ""
@@ -339,6 +338,12 @@ def produkt_detail(produkt_id):
         params
     ).fetchall()
 
+    correction_locations = conn.execute(
+        """SELECT s.id, s.name, COALESCE(b.bestand, 0) AS stock
+           FROM standorte s LEFT JOIN standort_bestaende b
+           ON b.standort_id=s.id AND b.produkt_id=? WHERE s.aktiv=1 ORDER BY s.name""",
+        (produkt_id,),
+    ).fetchall()
     conn.close()
 
     return render_page(
@@ -348,6 +353,7 @@ def produkt_detail(produkt_id):
         alle_produkte=alle_produkte,
         buchungen=buchungen,
         stats=stats,
+        correction_locations=correction_locations,
         zeitraum=zeitraum
     )
 
@@ -472,6 +478,24 @@ def produkt_zusammenfuehren(quell_id):
             )
         )
 
+    # Merge each location before deleting the source product.
+    conn.execute(
+        """
+        INSERT INTO standort_bestaende
+            (produkt_id, standort_id, bestand, mindestbestand, sollbestand)
+        SELECT ?, standort_id, bestand, mindestbestand, sollbestand
+        FROM standort_bestaende WHERE produkt_id = ?
+        ON CONFLICT(produkt_id, standort_id) DO UPDATE SET
+            bestand = standort_bestaende.bestand + excluded.bestand,
+            mindestbestand = MAX(standort_bestaende.mindestbestand, excluded.mindestbestand),
+            sollbestand = MAX(standort_bestaende.sollbestand, excluded.sollbestand)
+        """,
+        (ziel_id, quell_id),
+    )
+    conn.execute("DELETE FROM standort_bestaende WHERE produkt_id = ?", (quell_id,))
+    conn.execute("UPDATE buchungen SET produkt_id=? WHERE produkt_id=?", (ziel_id, quell_id))
+    recalculate_product_stock(conn, ziel_id)
+
     # Quellprodukt löschen
     conn.execute(
         """
@@ -486,7 +510,7 @@ def produkt_zusammenfuehren(quell_id):
     try:
         sync_home_assistant_shopping_list_data()
     except Exception as exc:
-        app.logger.warning("Home-Assistant-Sync fehlgeschlagen: %s", exc)
+        current_app.logger.warning("Home-Assistant-Sync fehlgeschlagen: %s", exc)
 
 
     return redirect(

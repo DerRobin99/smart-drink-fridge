@@ -170,7 +170,11 @@ def latest_remote_diagnostics():
     for path in paths:
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(state, dict):
+                continue
             received_at = int(state.get("received_at", 0))
+            if not 0 <= time.time() - received_at <= 90:
+                continue
             if latest is None or received_at > int(latest[1].get("received_at", 0)):
                 latest = (path.parent.name, state)
         except (OSError, ValueError, TypeError):

@@ -95,8 +95,8 @@ try:
     expect(response, 302)
     assert response.headers["Location"] == f"/produkt/{product_id}"
     expect(client.post(f"/bestand/{product_id}/invalid"), 302)
-    expect(client.post(f"/bestand/{product_id}/einlagern", data={"menge": "bad"}), 302)
-    expect(client.post(f"/bestand/{product_id}/einlagern", data={"menge": "0"}), 302)
+    expect(client.post(f"/bestand/{product_id}/einlagern", data={"menge": "bad"}), 400)
+    expect(client.post(f"/bestand/{product_id}/einlagern", data={"menge": "0"}), 400)
     expect(
         client.post(
             f"/bestand/{product_id}/einlagern",
@@ -152,16 +152,27 @@ try:
     expect(client.post("/barcode/missing/bearbeiten", data={"produkt_id": product_id}), 404)
     expect(client.post(f"/produkt/{product_id}/barcode/4000000000002/loeschen"), 302)
 
+    correction = f"/bestand/{product_id}/korrigieren"
+    expect(client.post(correction, data={"location_id": "1", "count": "6"}), 302)
+    expect(client.post(correction, data={"location_id": "1", "count": "6"}), 302)
+    expect(client.post(correction, data={"location_id": "9999", "count": "6"}), 400)
+    with sqlite3.connect(database_file.name) as conn:
+        corrected = conn.execute(
+            """SELECT COUNT(*), MAX(bestand_nachher) FROM buchungen
+               WHERE quelle='inventory-correction' AND produkt_id=?""", (product_id,)
+        ).fetchone()
+        assert corrected == (1, 6), corrected
+
     # A scanner booking exercises all undo validation and success paths.
     conn = sqlite3.connect(database_file.name)
     cursor = conn.execute(
         """
         INSERT INTO buchungen (
             ean, produkt, aktion, menge, bestand_vorher, bestand_nachher,
-            quelle, einzelpreis_cent, waehrung
-        ) VALUES (?, ?, 'Ausgebucht', -1, 8, 7, 'scanner', 150, 'EUR')
+            quelle, einzelpreis_cent, waehrung, produkt_id, standort_id
+        ) VALUES (?, ?, 'Ausgebucht', -1, 8, 7, 'scanner', 150, 'EUR', ?, 1)
         """,
-        ("4000000000001", "Integration Cola Zero"),
+        ("4000000000001", "Integration Cola Zero", product_id),
     )
     booking_id = cursor.lastrowid
     conn.commit()

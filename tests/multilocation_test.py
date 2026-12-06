@@ -168,6 +168,14 @@ try:
     ).status_code == 200
 
     # Scanner diagnostics page, lookup, status and sound command channel.
+    pending = client.post(
+        "/api/scanner/v1/book",
+        json={**payload, "event_id": "unverified-offline", "offline": True},
+        headers=headers,
+    )
+    assert pending.status_code == 422
+    assert pending.get_json()["error"] == "offline_user_unverified"
+
     assert client.get("/einstellungen/scanner-diagnose").status_code == 200
     assert client.get("/api/scanner-diagnostics").status_code == 200
     assert client.get("/einstellungen/scanner-diagnose/frame.jpg").status_code == 200
@@ -188,6 +196,8 @@ try:
     assert queued["queued"] and scanner_client.queue_path().is_file()
 
     class Response:
+        status_code = 200
+
         def raise_for_status(self):
             return None
 

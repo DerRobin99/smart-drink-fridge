@@ -6,7 +6,7 @@ from database import get_setting
 from location_inventory import adjust_location_stock, location_stock, resolve_location
 from routes.home_assistant import sync_home_assistant_shopping_list_data
 from translation import translate
-from utils.auth import accounts_enabled, booking_user, clear_scanner_user, current_user
+from utils.auth import accounts_enabled, booking_user, current_user
 from utils.db import get_db
 from utils.render import HTML_START, get_language, render_page
 
@@ -59,7 +59,6 @@ def checkout():
         product_data["bestand"] = stock["bestand"]
         if stock["bestand"] > 0:
             products.append(product_data)
-    conn.commit()
     conn.close()
 
     return render_page(
@@ -156,15 +155,15 @@ def checkout_remove():
                     ean, produkt, aktion, zeitpunkt, menge,
                     bestand_vorher, bestand_nachher, quelle,
                     einzelpreis_cent, waehrung, benutzer_id, benutzer_name,
-                    standort_id, standort_name
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    standort_id, standort_name, produkt_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     barcode["ean"] if barcode else f"produkt:{product_id}",
                     product["name"], "Checkout", now, -quantity,
                     stock_change["before"], stock_change["after"], "checkout",
                     product["preis_cent"], product["waehrung"], user_id, user_name,
-                    stock_change["location_id"], stock_change["location_name"],
+                    stock_change["location_id"], stock_change["location_name"], product_id,
                 ),
             )
     except ValueError:
@@ -172,7 +171,6 @@ def checkout_remove():
         flash(_t("not_enough_stock"), "error")
         return redirect("/checkout")
     conn.close()
-    clear_scanner_user()
     try:
         sync_home_assistant_shopping_list_data()
     except Exception as exc:

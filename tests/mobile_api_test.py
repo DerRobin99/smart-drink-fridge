@@ -79,9 +79,12 @@ try:
     assert dashboard.get_json()["language"] == "en"
     expect(client.get("/api/mobile/v1/statistics", headers=headers), 200)
 
-    booking = client.post("/api/mobile/v1/book", headers=headers, json={"ean": "4000000000001"})
+    booking_headers = {**headers, "Idempotency-Key": "test-booking-1"}
+    booking = client.post("/api/mobile/v1/book", headers=booking_headers, json={"ean": "4000000000001"})
     expect(booking, 200)
     assert booking.get_json()["location_stock"] == 3
+    replay = client.post("/api/mobile/v1/book", headers=booking_headers, json={"ean": "4000000000001"})
+    assert replay.status_code == 200 and replay.get_json() == booking.get_json()
     conn = sqlite3.connect(database_file.name)
     booked_user = conn.execute(
         "SELECT benutzer_id,benutzer_name FROM buchungen ORDER BY id DESC LIMIT 1"
