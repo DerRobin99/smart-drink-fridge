@@ -51,6 +51,23 @@ try:
     assert app_module.get_brand_logo("Test Brand") == "https://img.test/logo.png"
     assert app_module.get_brand_logo("Test Brand") == "https://img.test/logo.png"
     assert app_module.inject_brand_logo_helper()["brand_logo"] is app_module.get_brand_logo
+    no_logo = Mock()
+    no_logo.json.return_value = {"entities": {
+        "Q3": {"claims": {"P154": []}}, "Q4": {"claims": {"P154": [{}]}},
+    }}
+    search.json.return_value = {"search": [
+        {"label": "Missing entity"},
+        {"id": "Q1", "label": "Unrelated"},
+        {"id": "Q2", "label": "Another Brand", "description": "football team"},
+        {"id": "Q3", "label": "Another Brand"},
+        {"id": "Q4", "label": "Another Brand"},
+    ]}
+    app_module.requests.get = Mock(side_effect=[search, no_logo, no_logo])
+    assert app_module.get_brand_logo("Another Brand") is None
+    assert app_module.get_brand_logo("Another Brand") is None
+    assert app_module.requests.get.call_count == 3
+    app_module.requests.get = Mock(side_effect=app_module.requests.ConnectionError("offline"))
+    assert app_module.get_brand_logo("Offline Brand") is None
 
     conn = sqlite3.connect(db_file.name)
     conn.execute("INSERT INTO buchungen (ean, produkt, aktion, menge) VALUES ('sum', 'X', 'x', -2)")

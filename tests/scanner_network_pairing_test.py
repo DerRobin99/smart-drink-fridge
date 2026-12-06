@@ -76,4 +76,27 @@ with tempfile.TemporaryDirectory() as directory:
     scanner_client.credentials_path().write_text("not-json")
     assert scanner_client._credentials() == {}
 
+    # Keep damaged and unresolved events for review; do not skip a valid scan.
+    scanner_client.queue_path().write_text("bad line\n{}\n\n" + json.dumps(event) + "\n")
+    assert scanner_client._read_queue() == [event]
+    assert scanner_client.pending_review_count() == 2
+    response = Response({"ok": False, "error": "offline_user_unverified"})
+    response.status_code = 422
+    os.environ["SCANNER_TOKEN"] = "test-token"
+    scanner_client.requests.post = lambda *_args, **_kwargs: response
+    assert scanner_client.flush_queue() == [response.payload]
+    assert scanner_client.pending_review_count() == 3
+    assert not scanner_client.queue_path().exists()
+    scanner_client._write_queue([event])
+    def offline(*args, **kwargs):
+        raise scanner_client.requests.ConnectionError("offline")
+    scanner_client.requests.post = offline
+    assert scanner_client.flush_queue() == []
+    assert scanner_client._read_queue() == [event]
+    assert scanner_client.pending_review_count() == 3
+    rejected = Response({"ok": False})
+    rejected.status_code = 401
+    scanner_client.requests.post = lambda *_args, **_kwargs: rejected
+    assert scanner_client.remote_display_login(7, "1234") is False
+
 print("All scanner network pairing tests passed.")

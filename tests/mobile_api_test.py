@@ -78,6 +78,19 @@ try:
     assert dashboard.get_json()["products"][0]["name"] == "Cola"
     assert dashboard.get_json()["language"] == "en"
     expect(client.get("/api/mobile/v1/statistics", headers=headers), 200)
+    expect(client.get("/api/mobile/v1/me", headers={"Authorization": "Bearer "}), 401)
+    expect(client.post("/api/mobile/v1/login", json=[1]), 400)
+    expect(client.post("/api/mobile/v1/login", json={"login_name": "robin"}), 400)
+    for path in ("book", "shopping-list", "push-device"):
+        expect(client.post(f"/api/mobile/v1/{path}", headers=headers, json=[1]), 400)
+    expect(client.post("/api/mobile/v1/book", headers=headers, json={"ean": ""}), 400)
+    expect(client.post("/api/mobile/v1/book", headers=headers, json={"ean": "x", "event_id": []}), 400)
+    expect(client.post("/api/mobile/v1/shopping-list", headers=headers, json={"title": "Water", "quantity": "bad"}), 400)
+    expect(client.post("/api/mobile/v1/shopping-list", headers=headers, json={"title": ""}), 400)
+    expect(client.patch("/api/mobile/v1/shopping-list/99999", headers=headers, json=[1]), 400)
+    expect(client.patch("/api/mobile/v1/shopping-list/99999", headers=headers, json={"completed": True}), 404)
+    expect(client.delete("/api/mobile/v1/shopping-list/99999", headers=headers), 404)
+    expect(client.post("/api/mobile/v1/push-device", headers=headers, json={"environment": "invalid"}), 400)
 
     booking_headers = {**headers, "Idempotency-Key": "test-booking-1"}
     booking = client.post("/api/mobile/v1/book", headers=booking_headers, json={"ean": "4000000000001"})

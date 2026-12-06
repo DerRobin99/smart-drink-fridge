@@ -116,6 +116,28 @@ try:
     payload = {"event_id": "event-1", "scanner_id": "kitchen-1", "ean": "12345678"}
     assert client.post("/api/scanner/v1/book", json=payload).status_code == 401
     headers = {"Authorization": f"Bearer {token}"}
+    for path in ("book", "display/login", "nfc"):
+        assert client.post(f"/api/scanner/v1/{path}", headers=headers, json=[1]).status_code == 400
+    for path in ("pair", "pair/status"):
+        assert client.post(f"/api/scanner/v1/{path}", json=[1]).status_code == 400
+    for path in ("display", "commands", "config"):
+        assert client.get(f"/api/scanner/v1/{path}").status_code == 401
+    assert client.post("/api/scanner/v1/book", json={**payload, "expected_session": [1]}, headers=headers).status_code == 400
+    assert client.post("/api/scanner/v1/book", json={**payload, "scanner_id": "wrong"}, headers=headers).status_code == 400
+    for invalid_status in ('not json', '[]', '{"updated_at":"bad"}', '{"detected_barcodes":[42]}', ' ' * 50001):
+        response = client.post("/api/scanner/v1/diagnostics", headers=headers, data={"status": invalid_status})
+        assert response.status_code == 400 and response.get_json()["error"] == "invalid_status"
+    assert client.post("/api/scanner/v1/diagnostics", headers=headers, data={
+        "frame": (io.BytesIO(b"not an image"), "frame.jpg")
+    }).get_json()["error"] == "invalid_frame"
+    assert client.post("/api/scanner/v1/display/login", headers=headers, json={"user_id": "invalid"}).status_code == 400
+    assert client.post("/api/scanner/v1/display/login", json={"user_id": 1}).status_code == 401
+    assert client.post("/api/scanner/v1/nfc", headers=headers, json={"uid": ""}).status_code == 400
+    assert client.post("/api/scanner/v1/nfc", headers=headers, json={"uid": "AABBCCDD"}).status_code == 404
+    with sqlite3.connect(database_file.name) as history:
+        history.execute("INSERT INTO scanner_events (event_id,scanner_id,result_json) VALUES ('interrupted','kitchen-1','{\"processing\":true}')")
+    replay = client.post("/api/scanner/v1/book", headers=headers, json={**payload, "event_id": "interrupted"})
+    assert replay.status_code == 422 and replay.get_json()["error"] == "event_needs_review"
     response = client.post("/api/scanner/v1/book", json=payload, headers=headers)
     assert response.status_code == 200, response.get_data(as_text=True)
     result = response.get_json()

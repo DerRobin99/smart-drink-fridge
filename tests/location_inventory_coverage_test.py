@@ -23,6 +23,12 @@ INSERT INTO produkte VALUES (1, 5, 1, 8);
 assert inventory.resolve_location(conn, scanner_id="scanner-1")["location_id"] == 2
 assert inventory.resolve_location(conn, scanner_id="missing", location_id=2)["location_name"] == "Garage"
 assert inventory.resolve_location(conn)["location_id"] == 1
+assert inventory.resolve_location(conn, scanner_id="scanner-1", location_id=1)["location_id"] == 1
+try:
+    inventory.resolve_location(conn, scanner_id="scanner-1", location_id=999)
+    raise AssertionError("Invalid explicit location accepted")
+except ValueError:
+    pass
 
 inventory.initialize_product_location(conn, 1, stock=5, minimum=1, target=8)
 stock = inventory.location_stock(conn, dict(conn.execute(
@@ -36,6 +42,7 @@ product = dict(conn.execute(
     "SELECT id AS produkt_id, bestand, mindestbestand, sollbestand FROM produkte WHERE id=1"
 ).fetchone())
 assert inventory.location_stock(conn, product, 2)["bestand"] == 0
+assert conn.execute("SELECT COUNT(*) FROM standort_bestaende WHERE standort_id=2").fetchone()[0] == 0
 try:
     inventory.adjust_location_stock(conn, 999, 1, location_id=1)
     raise AssertionError("Unknown product accepted")

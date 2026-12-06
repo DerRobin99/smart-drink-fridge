@@ -87,6 +87,34 @@ def test_mobile_push_skips_unknown_or_unconfigured():
         assert apns.send_mobile_push("unknown", "title", "message")["reason"] == "unknown_event"
         assert apns.send_mobile_push("updates", "title", "message")["reason"] == "not_configured"
 
+def test_provider_token_and_temporary_failure():
+    with tempfile.TemporaryDirectory() as directory:
+        key_path = os.path.join(directory, "test-key.p8")
+        key = apns.ec.generate_private_key(apns.ec.SECP256R1())
+        with open(key_path, "wb") as stream:
+            stream.write(key.private_bytes(
+                apns.serialization.Encoding.PEM, apns.serialization.PrivateFormat.PKCS8,
+                apns.serialization.NoEncryption(),
+            ))
+        connection = FakeConnection([
+            {"id": 1, "device_token": "one", "environment": "production"},
+            {"id": 2, "device_token": "two", "environment": "production"},
+        ])
+        malformed = FakeResponse(503)
+        malformed.json = lambda: (_ for _ in ()).throw(ValueError("non-JSON response"))
+        FakeClient.responses = [apns.httpx.ConnectError("offline"), malformed]
+        with patch.dict(os.environ, {
+            "APNS_PRIVATE_KEY_PATH": key_path, "APNS_KEY_ID": "TEST", "APNS_TEAM_ID": "TEST",
+        }), patch.dict(apns._jwt_cache, {"token": "", "created": 0}), \
+                patch.object(apns, "get_db", return_value=connection), \
+                patch.object(apns.httpx, "Client", FakeClient):
+            signed = apns._provider_token()
+            assert len(signed.split(".")) == 3 and apns._provider_token() == signed
+            result = apns.send_mobile_push("low_stock", "title", "message", user_id=42)
+        assert result["sent"] == 0 and result["failed"] == 2
+        assert connection.closed and not connection.updated
+
 
 test_mobile_push_delivery_and_invalid_token()
 test_mobile_push_skips_unknown_or_unconfigured()
+test_provider_token_and_temporary_failure()

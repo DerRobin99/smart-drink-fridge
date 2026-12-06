@@ -32,7 +32,7 @@ def _pairing_token(scanner_id, pairing_secret_hash):
 def _pairing_payload():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
-        return jsonify(ok=False, error="invalid_request"), 400
+        return None
     scanner_id = str(data.get("scanner_id", "")).strip()
     name = str(data.get("name", scanner_id)).strip()[:100]
     secret = str(data.get("pairing_secret", "")).strip()

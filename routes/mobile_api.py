@@ -267,6 +267,7 @@ def mobile_shopping_list(user):
     if request.method == "POST":
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
+            conn.close()
             return jsonify(ok=False, error="invalid_request"), 400
         title = str(data.get("title", "")).strip()
         try:
