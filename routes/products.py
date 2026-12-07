@@ -1,5 +1,5 @@
 import requests
-from flask import Blueprint, current_app, jsonify, request, redirect
+from flask import Blueprint, current_app, jsonify, request, redirect, url_for
 from datetime import datetime
 
 from utils.db import get_db
@@ -129,9 +129,7 @@ def produkt_bearbeiten(produkt_id):
         sollbestand = 0
 
     if not name:
-        return redirect(
-            f"/produkt/{produkt_id}"
-        )
+        return redirect(url_for("products.produkt_detail", produkt_id=produkt_id))
 
     mindestbestand = max(0, mindestbestand)
     sollbestand = max(0, sollbestand)
