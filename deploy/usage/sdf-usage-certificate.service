@@ -1,0 +1,6 @@
+[Unit]
+Description=Renew isolated Smart Drink Fridge HTTPS certificate
+After=network-online.target haproxy.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/certbot renew --config-dir /etc/letsencrypt-sdf-usage --work-dir /var/lib/letsencrypt-sdf-usage --logs-dir /var/log/letsencrypt-sdf-usage --no-directory-hooks --quiet --deploy-hook /usr/local/sbin/sdf-usage-install-certificate

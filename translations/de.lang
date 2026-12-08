@@ -544,3 +544,18 @@ stock_correction_hint=Wähle den Kühlschrank und gib den tatsächlich gezählte
 counted_stock=Tatsächlich gezählte Stückzahl
 phone_start=Auf dem Smartphone nutzen
 phone_start_hint=Öffne diese Serveradresse im selben Netz oder über Tailscale. Melde dich an und füge die Seite zum Home-Bildschirm hinzu oder trage die Serveradresse in der nativen App ein. Für Kamerascans im Browser brauchst du HTTPS.
+
+# Optional usage statistics
+usage_title=Freiwillige Nutzungsstatistik
+usage_explanation=Hilf einzuschätzen, ob Smart Drink Fridge im Alltag genutzt wird. Standardmäßig ist dies aus. Nach deiner Zustimmung senden wir einmal pro Woche die Serverversion, eine zufällige Installationskennung, die Kalenderwoche und nur Ja/Nein: Wurde in dieser Woche etwas gebucht? Die erste Meldung betrifft die erste vollständig nach Zustimmung liegende UTC-Woche.
+usage_privacy=Keine Getränke, Mengen, Namen, Barcodes, Standorte oder einzelnen Buchungszeitpunkte werden übertragen. Die Kennung erkennt dieselbe Installation wieder; die Meldungen sind deshalb pseudonym, nicht vollständig anonym. Beim Verbindungsaufbau sieht der Empfänger technisch die IP-Adresse, speichert sie aber nicht in der Nutzungsstatistik oder in Zugriffsprotokollen.
+usage_retention=Empfänger ist der Projektbetreiber Robin Mueller. Meldungen werden höchstens 90 Tage gespeichert. Ausschalten beendet weitere Meldungen und entfernt die lokale Kennung. Bereits übermittelte Meldungen laufen nach der Aufbewahrungsfrist aus. Die App funktioniert auch ohne Zustimmung uneingeschränkt.
+usage_recipient=Empfangsadresse
+usage_status=Status
+usage_on=Eingeschaltet
+usage_off=Ausgeschaltet
+usage_preview=Meldung ansehen (vor der ersten vollständigen Woche: Beispiel)
+usage_password=Administrations-/Stornopasswort
+usage_disable=Nutzungsstatistik ausschalten
+usage_consent=Ich möchte diese freiwillige Wochenmeldung an den genannten Empfänger senden.
+usage_enable=Freiwillig einschalten

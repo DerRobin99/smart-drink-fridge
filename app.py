@@ -381,6 +381,8 @@ app.register_blueprint(language_bp)
 app.register_blueprint(inventory_bp)
 app.register_blueprint(barcodes_bp)
 app.register_blueprint(api_bp)
+from routes.usage import usage_bp
+app.register_blueprint(usage_bp)
 
 
 if __name__ == "__main__":
@@ -389,6 +391,8 @@ if __name__ == "__main__":
     from backup import start_backup_scheduler
     from docker_update import start_companion_reconciliation
 
+    from usage_reporting import start_usage_scheduler
+    start_usage_scheduler()
     start_backup_scheduler()
     start_companion_reconciliation()
 
