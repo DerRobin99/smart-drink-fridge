@@ -72,3 +72,37 @@ There is no remote management or database browsing endpoint.
 Before release, verify DNS, certificate renewal, no-IP logging, rate limits and
 an end-to-end synthetic report. Do not enable reporting on existing deployments
 on behalf of their administrators.
+
+### HTTPS renewal on the project VPS
+
+The project endpoint uses a DNS-only A record and HAProxy TLS termination. The
+collector listens on `127.0.0.1:8098`. Its hostname has access logging disabled;
+forwarded IP headers are removed. A volatile IP table expires after 30 seconds
+and limits requests to five per ten seconds. Health probes share this limit.
+
+The certificate has an isolated Certbot configuration at
+`/etc/letsencrypt-sdf-usage`, work directory `/var/lib/letsencrypt-sdf-usage`, and
+log directory `/var/log/letsencrypt-sdf-usage`. Only this hostname's HTTP ACME
+challenge path routes to the standalone listener at `127.0.0.1:8099`; other HTTP
+requests redirect to HTTPS. This avoids existing global renewal hooks affecting
+other services. Do not copy private keys into the repository.
+
+Install `deploy/usage/install-certificate.sh` as
+`/usr/local/sbin/sdf-usage-install-certificate` (root-owned, mode 0700), then install
+and enable the supplied `sdf-usage-certificate.timer`. The hook expects the initial
+HAProxy certificate bundle to exist, replaces it with mode 0600, validates HAProxy
+configuration, restores the old bundle on validation failure, and reloads HAProxy.
+The timer checks twice daily in the server's timezone. Monitor failed service
+runs as well as certificate expiry.
+
+Renewal can be checked without replacing the live certificate:
+
+```sh
+sudo certbot renew --config-dir /etc/letsencrypt-sdf-usage \
+  --work-dir /var/lib/letsencrypt-sdf-usage \
+  --logs-dir /var/log/letsencrypt-sdf-usage \
+  --no-directory-hooks --dry-run
+```
+
+A successful dry run validates ACME renewal; separately exercise the deploy hook
+with the live certificate to check HAProxy installation and reload.
