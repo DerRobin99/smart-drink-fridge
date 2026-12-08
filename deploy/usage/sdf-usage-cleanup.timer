@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily expiry of optional usage reports
+[Timer]
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target

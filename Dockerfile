@@ -43,6 +43,7 @@ COPY routes/ routes/
 COPY utils/ utils/
 COPY static/ static/
 COPY translations/ translations/
+COPY deploy/usage/collector.py deploy/usage/collector.py
 
 RUN cp -a translations translations-bundled \
     && mkdir -p /data

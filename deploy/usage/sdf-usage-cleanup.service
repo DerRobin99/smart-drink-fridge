@@ -1,0 +1,15 @@
+[Unit]
+Description=Expire optional Smart Drink Fridge reports
+[Service]
+User=sdf-usage
+Group=sdf-usage
+WorkingDirectory=/opt/sdf-usage
+Environment=USAGE_DATABASE=/var/lib/sdf-usage/reports.db
+Environment=TZ=UTC
+ExecStart=/opt/sdf-usage/venv/bin/python collector.py
+StandardOutput=null
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sdf-usage
+ProtectHome=true

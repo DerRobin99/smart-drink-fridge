@@ -143,3 +143,14 @@ Run the service on a trusted private network or behind authenticated private acc
 ## License
 
 [MIT](LICENSE)
+
+## Optional usage statistics
+
+Usage reporting is off by default. Administrators may explicitly opt in under
+Settings to share a weekly activity flag, server version and random installation
+identifier with the maintainer. It never includes drinks or personal booking
+details, and can be disabled at any time. See [the full data and retention
+policy](docs/usage-statistics.md).
+
+Additional interface translations may be machine-generated. Please report
+incorrect or unnatural wording in the project's Issues or Discussions.

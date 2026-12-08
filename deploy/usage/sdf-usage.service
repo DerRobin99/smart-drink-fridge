@@ -1,0 +1,19 @@
+[Unit]
+Description=Smart Drink Fridge voluntary usage collector
+After=network.target
+[Service]
+User=sdf-usage
+Group=sdf-usage
+WorkingDirectory=/opt/sdf-usage
+Environment=USAGE_DATABASE=/var/lib/sdf-usage/reports.db
+Environment=TZ=UTC
+ExecStart=/opt/sdf-usage/venv/bin/gunicorn --bind 127.0.0.1:8098 --workers 1 --threads 2 --timeout 15 collector:app
+Restart=on-failure
+StateDirectory=sdf-usage
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target

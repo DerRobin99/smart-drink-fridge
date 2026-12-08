@@ -545,3 +545,18 @@ stock_correction_hint=Pick the fridge location and enter the actual count. The c
 counted_stock=Actual count
 phone_start=Use on your phone
 phone_start_hint=Open this server address on the same network or through Tailscale. Sign in, then add this site to your Home Screen or enter the server address in the native app. Use HTTPS for browser camera scanning.
+
+# Optional usage statistics
+usage_title=Optional usage statistics
+usage_explanation=Help us understand whether Smart Drink Fridge is used in everyday life. This is off by default. After you opt in, once a week we send the server version, a random installation identifier, the reporting week and a yes/no flag: were any bookings made that week? The first report covers the first complete UTC week after consent.
+usage_privacy=No drinks, quantities, names, barcodes, locations or individual booking times are sent. The identifier recognises the same installation, so reports are pseudonymous, not fully anonymous. The recipient technically sees the connection IP address but does not store it in usage statistics or access logs.
+usage_retention=The recipient is project maintainer Robin Mueller. Reports are kept for at most 90 days. Switching off stops future reports and removes the local identifier. Previously sent reports expire at the end of retention. All app features work without opting in.
+usage_recipient=Recipient address
+usage_status=Status
+usage_on=Enabled
+usage_off=Disabled
+usage_preview=View report (example until the first complete week)
+usage_password=Administration/cancellation password
+usage_disable=Disable usage statistics
+usage_consent=I want to send this optional weekly report to the named recipient.
+usage_enable=Opt in
