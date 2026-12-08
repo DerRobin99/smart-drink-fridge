@@ -1,5 +1,5 @@
 """Explicitly opted-in weekly installation reports. No import-time networking."""
-import json
+import logging
 import os
 import secrets
 import threading
@@ -100,6 +100,6 @@ def start_usage_scheduler():
                 send_due()
             except Exception:
                 # Best effort only; no payloads/identifiers in application logs.
-                pass
+                logging.getLogger(__name__).warning("Optional usage report could not be prepared; retrying later")
             time.sleep(3600)
     threading.Thread(target=run, daemon=True, name="optional-usage").start()
