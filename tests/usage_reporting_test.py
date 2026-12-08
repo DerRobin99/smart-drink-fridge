@@ -102,7 +102,10 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(self.client.post('/einstellungen/nutzung',data={**data,'password':'wrong'}).status_code,403)
         self.assertEqual(self.client.post('/einstellungen/nutzung',data={**data,'consent':''}).status_code,400)
         self.assertFalse(usage.enabled())
-        self.assertEqual(self.client.post('/einstellungen/nutzung',data=data).status_code,302)
+        response = self.client.post('/einstellungen/nutzung?next=https://example.invalid/', data=data,
+                                    headers={'Referer': 'https://example.invalid/'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers['Location'], '/einstellungen/nutzung')
         self.assertTrue(usage.enabled())
         self.assertEqual(self.client.post('/einstellungen/nutzung',data={**data,'action':'disable'}).status_code,302)
         self.assertFalse(usage.enabled())

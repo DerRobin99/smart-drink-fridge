@@ -3,7 +3,7 @@ import hmac
 import json
 import os
 import secrets
-from flask import Blueprint, abort, redirect, request, session
+from flask import Blueprint, abort, redirect, request, session, url_for
 from utils.auth import accounts_enabled, settings_admin_required
 from utils.render import HTML_START, render_page
 import usage_reporting as usage
@@ -28,7 +28,7 @@ def usage_settings():
         if action == "enable" and (request.form.get("consent") != "yes" or not usage.endpoint()):
             abort(400)
         usage.consent(action == "enable")
-        return redirect(request.path)
+        return redirect(url_for("usage.usage_settings"))
     return render_page(HTML_START + """
       <a href="/einstellungen">{{ t('settings') }}</a>
       <h1>{{ t('usage_title') }}</h1>
