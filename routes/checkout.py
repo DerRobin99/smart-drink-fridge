@@ -57,6 +57,7 @@ def checkout():
             default_location["location_id"],
         )
         product_data["bestand"] = stock["bestand"]
+        product_data["mindestbestand"] = stock["mindestbestand"]
         if stock["bestand"] > 0:
             products.append(product_data)
     conn.close()
@@ -85,7 +86,8 @@ def checkout():
                 <div class="checkout-image">
                     {% if logo %}
                     <img src="{{ logo }}" alt="" loading="lazy"
-                         onerror="this.replaceWith(document.createTextNode('{{ product.name[:1]|upper }}'))">
+                         data-fallback="{{ product.name[:1]|upper }}"
+                         onerror="this.replaceWith(document.createTextNode(this.dataset.fallback))">
                     {% else %}{{ product.name[:1]|upper }}{% endif %}
                 </div>
                 <div class="checkout-name">{{ product.name }}</div>
@@ -123,8 +125,11 @@ def checkout_remove():
         return redirect("/anmelden?next=/checkout")
     try:
         product_id = int(request.form.get("product_id", "0"))
-        quantity = min(100, max(1, int(request.form.get("quantity", "1"))))
+        quantity = int(request.form.get("quantity", "1"))
     except ValueError:
+        return redirect("/checkout")
+
+    if not 1 <= quantity <= 100:
         return redirect("/checkout")
 
     conn = get_db()

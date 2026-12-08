@@ -94,6 +94,45 @@ try:
     expect(client.get("/checkout"), 200)
     checkout_page = client.get("/checkout").get_data(as_text=True)
     assert "Cola" in checkout_page and "5" in checkout_page
+    # Invalid quantities must never turn into a different stock booking.
+    for invalid_quantity in ("0", "-1", "101", "", "abc"):
+        expect(client.post(
+            "/checkout/remove",
+            data={"product_id": product_id, "quantity": invalid_quantity},
+        ), 302)
+    conn = sqlite3.connect(database_file.name)
+    assert conn.execute("SELECT bestand FROM produkte WHERE id=?", (product_id,)).fetchone()[0] == 5
+    assert conn.execute("SELECT COUNT(*) FROM buchungen WHERE produkt_id=?", (product_id,)).fetchone()[0] == 0
+
+    # The warning must use this location's threshold, not the product default.
+    conn.execute("UPDATE standort_bestaende SET mindestbestand=6 WHERE produkt_id=?", (product_id,))
+    conn.execute("UPDATE produkte SET name=? WHERE id=?", ("'Cola", product_id))
+    conn.commit()
+    conn.close()
+    import routes.checkout as checkout_routes
+    original_render = checkout_routes.render_page
+    def capture_checkout(*args, **kwargs):
+        kwargs["brand_logo"] = lambda brand: "/missing-test-logo.svg"
+        return original_render(*args, **kwargs)
+    checkout_routes.render_page = capture_checkout
+    try:
+        page = client.get("/checkout").get_data(as_text=True)
+    finally:
+        checkout_routes.render_page = original_render
+    assert 'class="stock-pill low"' in page
+    # HTML entities are decoded before handlers run: keep product text out of JS.
+    from html.parser import HTMLParser
+    class ImageParser(HTMLParser):
+        images = []
+        def handle_starttag(self, tag, attrs):
+            if tag == "img":
+                self.images.append(dict(attrs))
+    parser = ImageParser()
+    parser.feed(page)
+    image = next(image for image in parser.images if image.get("src") == "/missing-test-logo.svg")
+    assert image["data-fallback"] == "'"
+    assert image["onerror"] == "this.replaceWith(document.createTextNode(this.dataset.fallback))"
+
     expect(
         client.post(
             "/checkout/remove",
