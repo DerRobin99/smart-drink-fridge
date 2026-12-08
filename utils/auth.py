@@ -122,7 +122,7 @@ def rfid_enrollment_status(token):
     conn.close()
     values = {row["schluessel"]: row["wert"] for row in rows}
     if not token or not hmac.compare_digest(
-        token, values.get("rfid_anlernen_token", "")
+        token.encode(), values.get("rfid_anlernen_token", "").encode()
     ):
         return "invalid"
     try:

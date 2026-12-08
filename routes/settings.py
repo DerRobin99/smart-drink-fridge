@@ -57,7 +57,7 @@ def create_settings_blueprint(
             conn.close()
             return bool(row and check_password_hash(row["password_hash"], password))
         expected = os.environ.get("STORNO_PASSWORT", "")
-        return bool(expected and hmac.compare_digest(expected, password))
+        return bool(expected and hmac.compare_digest(expected.encode(), password.encode()))
 
     @settings_bp.route("/einstellungen", methods=["GET", "POST"])
     def einstellungen():

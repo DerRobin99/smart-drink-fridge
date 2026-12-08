@@ -984,8 +984,8 @@ def enable_accounts():
     if (
         not expected_setup_password
         or not hmac.compare_digest(
-            setup_password,
-            expected_setup_password,
+            setup_password.encode(),
+            expected_setup_password.encode(),
         )
     ):
         flash(_t("wrong_admin_password"), "error")

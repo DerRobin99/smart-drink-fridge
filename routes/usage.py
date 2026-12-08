@@ -16,11 +16,11 @@ usage_bp = Blueprint("usage", __name__)
 def usage_settings():
     token = session.setdefault("usage_csrf", secrets.token_urlsafe(32))
     if request.method == "POST":
-        if not hmac.compare_digest(token, request.form.get("csrf", "")):
+        if not hmac.compare_digest(token.encode(), request.form.get("csrf", "").encode()):
             abort(400)
         if not accounts_enabled():
             expected = os.getenv("STORNO_PASSWORT", "")
-            if not expected or not hmac.compare_digest(expected, request.form.get("password", "")):
+            if not expected or not hmac.compare_digest(expected.encode(), request.form.get("password", "").encode()):
                 abort(403)
         action = request.form.get("action")
         if action not in {"enable", "disable"}:

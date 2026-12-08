@@ -109,6 +109,48 @@ class UsageTests(unittest.TestCase):
         set_setting('benutzerkonten_aktiv','1')
         self.assertEqual(self.client.get('/einstellungen/nutzung').status_code,302)
 
+    def test_unicode_admin_password_and_malformed_csrf(self):
+        self.client.get('/einstellungen/nutzung')
+        with self.client.session_transaction() as session:
+            token = session['usage_csrf']
+        data = {'csrf': token, 'password': 'päss🔑', 'action': 'enable', 'consent': 'yes'}
+        with patch.dict(os.environ, {'STORNO_PASSWORT': 'päss🔑'}):
+            self.assertEqual(self.client.post('/einstellungen/nutzung', data=data).status_code, 302)
+            self.assertEqual(self.client.post('/einstellungen/nutzung', data={**data, 'password': 'fälsch'}).status_code, 403)
+            self.assertEqual(self.client.post('/einstellungen/nutzung', data={**data, 'csrf': 'ungültig'}).status_code, 400)
+
+    def test_unicode_credentials_in_existing_admin_flows(self):
+        from utils.auth import rfid_enrollment_status, start_rfid_enrollment
+        start_rfid_enrollment()
+        self.assertEqual(rfid_enrollment_status('ungültig'), 'invalid')
+        set_setting('host_control_enabled', '1')
+        with patch.dict(os.environ, {'STORNO_PASSWORT': 'päss🔑'}), patch('routes.settings.request_host_action') as host_action:
+            self.assertEqual(self.client.post('/einstellungen/system/aktion', data={
+                'action': 'reboot', 'password': 'fälsch'}).status_code, 302)
+            host_action.assert_not_called()
+            self.assertEqual(self.client.post('/einstellungen/system/aktion', data={
+                'action': 'reboot', 'password': 'päss🔑'}).status_code, 202)
+            host_action.assert_called_once_with('reboot')
+        set_setting('host_control_enabled', '0')
+        with patch.dict(os.environ, {'STORNO_PASSWORT': 'päss🔑'}):
+            response = self.client.post('/einstellungen/benutzer/aktivieren', data={
+                'setup_password': 'päss🔑', 'name': 'Unicode Admin',
+                'login_name': 'unicode-admin', 'password': 'valid-test-password'})
+            self.assertEqual(response.status_code, 302)
+            from utils.auth import accounts_enabled
+            self.assertTrue(accounts_enabled())
+
+    def test_collector_uses_utc_week_across_local_midnight(self):
+        # Sunday in UTC, already Monday in a UTC+14 deployment.
+        utc_now = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
+        report = {'schema': 1, 'installation': 'a' * 32, 'week': '2026-11-23',
+                  'version': '1.13.0', 'active': False}
+        with patch.object(collector, 'date', wraps=collector.date) as local_date:
+            local_date.today.return_value = utc_now.date() + timedelta(days=1)
+            with patch.object(collector, 'datetime', create=True) as utc_clock:
+                utc_clock.now.return_value = utc_now
+                self.assertEqual(collector.app.test_client().post('/v1/report', json=report).status_code, 204)
+
     def test_collector_validation_idempotence_and_no_public_stats(self):
         self.opt_in()
         report = usage.payload(self.now)

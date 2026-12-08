@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from flask import Flask, abort, request
 
 app = Flask(__name__)
@@ -18,7 +18,7 @@ def connection():
     db.execute('''CREATE TABLE IF NOT EXISTS reports (
         installation TEXT NOT NULL, week TEXT NOT NULL, version TEXT NOT NULL,
         active INTEGER NOT NULL, PRIMARY KEY (installation, week))''')
-    db.execute('DELETE FROM reports WHERE week < ?', ((date.today()-timedelta(days=89)).isoformat(),))
+    db.execute('DELETE FROM reports WHERE week < ?', ((datetime.now(timezone.utc).date()-timedelta(days=89)).isoformat(),))
     return db
 
 
@@ -36,7 +36,7 @@ def report():
         week = date.fromisoformat(data['week'])
     except ValueError:
         abort(400)
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     monday = today - timedelta(days=today.weekday())
     if week != monday - timedelta(days=7):
         abort(400)
