@@ -15,6 +15,8 @@ os.environ["UPDATE_CHECKER_ENABLED"] = "false"
 
 try:
     from app import app
+    from csrf_support import CsrfClient
+    app.test_client_class = CsrfClient
     import routes.setup as setup_routes
 
     client = app.test_client()
@@ -37,6 +39,19 @@ try:
     assert client.post("/setup/complete", data={
         "admin_name": "", "admin_login": "", "admin_password": "x"
     }).status_code == 302
+
+    admin = {"admin_name": "Setup Admin", "admin_login": "setup-admin", "admin_password": "1234"}
+    for invalid in (
+        {"product_name": "Unfinished", "product_stock": "4"},
+        {"product_ean": "12345678"},
+        {"product_ean": "12345678", "product_name": "Unfinished", "product_stock": "1000001"},
+        {"currency": "invalid"},
+    ):
+        rejected = client.post("/setup/complete", data={**admin, **invalid})
+        assert rejected.status_code == 302 and rejected.location == "/setup"
+    with sqlite3.connect(database_file.name) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM benutzer").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM produkte").fetchone()[0] == 0
 
     response = client.post(
         "/setup/complete",

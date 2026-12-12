@@ -2,7 +2,7 @@ import os
 from contextlib import closing
 from datetime import datetime
 
-from flask import Blueprint, current_app, redirect, request
+from flask import Blueprint, current_app, flash, redirect, request
 
 from utils.db import get_db
 from utils.auth import booking_user, settings_admin_required
@@ -95,6 +95,7 @@ def _record_stock_change(product_id, *, delta=None, target=None, location_id=Non
             stock = adjust_location_stock(conn, product_id, delta, location_id=location_id)
         except ValueError:
             if target is None:
+                flash(_message("not_enough_stock"), "inventory_error")
                 return _booking_redirect(product_id)
             return _message("not_enough_stock"), 409
         conn.execute("UPDATE produkte SET preis_cent=?, waehrung=? WHERE id=?", (current_price, current_currency, product_id))

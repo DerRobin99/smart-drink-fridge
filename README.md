@@ -21,8 +21,9 @@ administration and external integrations are disabled. Do not enter personal dat
 
 Open **Settings → Stocktake**, choose a location, and enter the actual count for
 each drink. The summary shows matches and differences; confirm to save all
-corrections together. Other locations are unchanged. If products or stock change
-while counting, the stocktake must be restarted to preserve concurrent bookings.
+corrections together. Counts are saved as a draft until you confirm them. If a
+product, booking, stock correction or transfer changes the snapshot at the
+selected location, discard the draft and recount.
 
 ## Now on the App Store
 
@@ -34,7 +35,9 @@ The app connects directly to your own Smart Drink Fridge server and includes inv
 
 ## Android testers wanted
 
-The Android app is available to participants in the Google Play closed test. See the test instructions for the current build and enrollment steps.
+Android distribution is documented separately through the Google Play closed test.
+See the test guide for enrollment and build details. Server version 1.14.0 is
+independent of the Android app version.
 
 [**Android test signup, Play tester link and test instructions →**](docs/android-testing.md)
 
@@ -49,6 +52,14 @@ Use your server's HTTPS address for camera scanning in the browser and for acces
 ## Correct a missed scan
 
 Open the product, expand **Correct counted stock**, choose the fridge location and enter the actual number of drinks there. The correction creates its own history entry with the previous and new counts. Earlier bookings are preserved.
+
+## Keep fridge and reserve stock separate
+
+The dashboard shows both the total across locations and the count at the default
+booking location. Quick add and remove buttons apply to that location. When you
+physically move drinks from reserve stock to a fridge, record the move under
+**Settings → Locations and scanners → Transfer stock**. A transfer changes both
+location counts and keeps the overall total.
 
 ## What it does
 
@@ -117,10 +128,26 @@ Contributions and translation corrections are welcome. See [CONTRIBUTING.md](CON
 
 ## What's new in 1.14.0
 
-- Guided location-specific stocktake with a review screen and atomic confirmation.
-- Draft counts leave live stock unchanged; conflicts and duplicate submissions are protected.
-- Isolated public browser demo with hourly sample-data resets.
-- Android roadmap now reflects the ongoing Google Play closed test.
+- **Guided stocktake** walks through the drinks at one location, compares counted
+  and recorded stock, and saves corrections together. Conflicting bookings,
+  corrections and transfers prompt a recount.
+- **Browser demo** uses shared sample data with hourly resets. Try bookings and
+  stocktake without installing a server.
+- **Stock and history** clearly show the dashboard's booking location, log manual
+  location corrections, and keep earlier bookings linked when barcodes move.
+- **Home Assistant** refreshes the shopping list after location changes and
+  cleans up old managed entries when the list switches between shared and
+  location-specific mode.
+- **Web and mobile fixes** include session-bound protection for browser writes,
+  first-run form validation, stricter mobile shopping-list input and more robust
+  personal statistics for imported timestamps.
+- **Performance** improves on larger booking histories through grouped
+  statistics queries and a booking-time index. Page rendering opens fewer
+  database connections, and remote scanners can reuse HTTP connections.
+
+Save a database backup before upgrading. Finish or discard any open stocktake
+drafts before the upgrade and reload open browser tabs afterwards. See the
+[update guide](https://github.com/DerRobin99/smart-drink-fridge/wiki/Updates).
 
 ## Highlights from 1.12.0
 
@@ -174,5 +201,6 @@ identifier with the maintainer. It never includes drinks or personal booking
 details, and can be disabled at any time. See [the full data and retention
 policy](docs/usage-statistics.md).
 
-Additional interface translations may be machine-generated. Please report
-incorrect or unnatural wording in the project's Issues or Discussions.
+Additional interface translations were machine-generated. Please report
+incorrect or unnatural wording in [Issues](https://github.com/DerRobin99/smart-drink-fridge/issues)
+or [Discussions](https://github.com/DerRobin99/smart-drink-fridge/discussions).

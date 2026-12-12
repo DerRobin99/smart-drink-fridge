@@ -41,3 +41,25 @@ permissions, database access, and unintended remote access are welcome. The
 project is designed for a trusted private network; exposing its Flask service
 directly to the public internet is outside the supported deployment model.
 
+
+## Browser request protection
+
+Browser writes require a session-bound CSRF token, including first-run setup,
+login, administration and installations with user accounts disabled. Local
+POST forms receive a hidden `csrf_token` field on the server. JavaScript sends
+the token from the page's `csrf-token` meta tag in the `X-CSRF-Token` header.
+Login and logout clear the session, invalidating the previous token. Reload
+pages opened before an update or a session change before submitting them.
+
+Clients exchanging an authenticated browser session through
+`POST /api/mobile/v1/session` must first obtain a token with `GET /api/csrf`
+using the same cookie jar, then send it in `X-CSRF-Token`. The bootstrap response
+is not cacheable and does not enable cross-origin access. The public demo uses
+the token embedded in its HTML; its API allowlist stays closed.
+
+There is no general `/api/` exemption. Only endpoints that authenticate
+independently of cookies are explicitly exempt: native password login,
+scanner pairing with its pairing secret, and operations protected by scanner
+or mobile bearer authentication. Their own authentication remains required.
+New browser write endpoints are protected by default. Do not mark an endpoint
+exempt if it trusts session cookies or performs unauthenticated browser actions.

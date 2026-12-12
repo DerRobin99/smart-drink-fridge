@@ -436,6 +436,9 @@ MIGRATIONS = [
             owner TEXT PRIMARY KEY, user_id INTEGER, created_at REAL NOT NULL, payload TEXT NOT NULL
         )""",
     ]),
+    (17, "Zeitindex fuer Buchungen", [
+        "CREATE INDEX IF NOT EXISTS idx_buchungen_zeitpunkt ON buchungen(zeitpunkt)",
+    ]),
 ]
 
 

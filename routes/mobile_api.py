@@ -6,6 +6,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime
 from functools import wraps
+from utils.csrf import csrf_exempt
 
 from flask import Blueprint, jsonify, request
 from werkzeug.security import check_password_hash
@@ -75,7 +76,7 @@ def mobile_auth_required(view):
             return jsonify(ok=False, error="unauthorized"), 401
         return view(user, *args, **kwargs)
 
-    return wrapped
+    return csrf_exempt(wrapped)
 
 
 def _user_payload(user):
@@ -100,6 +101,7 @@ def _issue_token(user):
 
 
 @mobile_api_bp.post("/api/mobile/v1/login")
+@csrf_exempt
 def mobile_login():
     if not accounts_enabled():
         return jsonify(ok=False, error="accounts_disabled"), 409
@@ -263,21 +265,24 @@ def mobile_book(user):
 @mobile_api_bp.route("/api/mobile/v1/shopping-list", methods=["GET", "POST"])
 @mobile_auth_required
 def mobile_shopping_list(user):
-    conn = get_db()
     if request.method == "POST":
         data = request.get_json(silent=True)
-        if not isinstance(data, dict):
-            conn.close()
+        if not isinstance(data, dict) or not isinstance(data.get("title"), str):
             return jsonify(ok=False, error="invalid_request"), 400
-        title = str(data.get("title", "")).strip()
-        try:
-            quantity = max(1, min(999, int(data.get("quantity", 1))))
-        except (TypeError, ValueError):
-            conn.close()
-            return jsonify(ok=False, error="invalid_request"), 400
+        title = data["title"].strip()
         if not title or len(title) > 200:
-            conn.close()
             return jsonify(ok=False, error="invalid_request"), 400
+
+        raw_quantity = data.get("quantity", 1)
+        if type(raw_quantity) is not int and not isinstance(raw_quantity, str):
+            return jsonify(ok=False, error="invalid_request"), 400
+        try:
+            quantity = max(1, min(999, int(raw_quantity)))
+        except ValueError:
+            return jsonify(ok=False, error="invalid_request"), 400
+
+    conn = get_db()
+    if request.method == "POST":
         conn.execute(
             "INSERT INTO mobile_einkaufsliste (titel,menge,erstellt_von) VALUES (?,?,?)",
             (title, quantity, user["id"]),
@@ -294,9 +299,9 @@ def mobile_shopping_list(user):
 @mobile_auth_required
 def mobile_shopping_update(user, item_id):
     data = request.get_json(silent=True)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("completed"), bool):
         return jsonify(ok=False, error="invalid_request"), 400
-    completed = 1 if data.get("completed") else 0
+    completed = int(data["completed"])
     conn = get_db()
     cursor = conn.execute(
         "UPDATE mobile_einkaufsliste SET erledigt=?,aktualisiert_am=CURRENT_TIMESTAMP WHERE id=?",

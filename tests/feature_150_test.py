@@ -20,6 +20,8 @@ def expect(response, status):
 
 try:
     from app import app
+    from csrf_support import CsrfClient
+    app.test_client_class = CsrfClient
     import host_control
     import routes.settings as settings_routes
     from utils.auth import set_scanner_user

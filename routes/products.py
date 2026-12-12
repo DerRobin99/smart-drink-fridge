@@ -1,18 +1,22 @@
 import requests
 from flask import Blueprint, current_app, jsonify, request, redirect, url_for
-from datetime import datetime
 
-from utils.db import get_db
+from utils.db import get_db, link_legacy_barcode_bookings
 from utils.money import (
     normalize_currency,
     parse_optional_price_cents,
     weighted_average_cents,
 )
 from routes.home_assistant import sync_home_assistant_shopping_list_data
-from utils.render import DETAIL_HTML, render_page
+from utils.render import render_page
 from translation import translate
 from database import get_setting
-from location_inventory import initialize_product_location, recalculate_product_stock, resolve_location
+from location_inventory import (
+    initialize_product_location,
+    recalculate_product_stock,
+    record_initial_stock,
+    resolve_location,
+)
 
 products_bp = Blueprint("products", __name__)
 
@@ -23,9 +27,14 @@ def _message(key):
 
 @products_bp.route("/produkt", methods=["POST"])
 def produkt():
-    ean = request.form["ean"].strip()
-    name = request.form["name"].strip()
-    bestand = int(request.form["bestand"])
+    ean = request.form.get("ean", "").strip()
+    name = request.form.get("name", "").strip()
+    try:
+        bestand = int(request.form.get("bestand", ""))
+    except ValueError:
+        return _message("error_invalid_quantity"), 400
+    if not 0 <= bestand <= 1_000_000 or not ean or not name:
+        return _message("error_invalid_barcode_or_quantity"), 400
     try:
         preis_cent = (
             parse_optional_price_cents(request.form.get("preis"))
@@ -61,42 +70,9 @@ def produkt():
             """,
             (ean, cursor.lastrowid),
         )
-        initialize_product_location(conn, cursor.lastrowid, bestand)
-
-        if bestand != 0:
-            zeitpunkt = datetime.now().strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
-
-            conn.execute(
-                """
-                INSERT INTO buchungen (
-                    ean,
-                    produkt,
-                    aktion,
-                    zeitpunkt,
-                    menge,
-                    bestand_vorher,
-                    bestand_nachher,
-                    quelle,
-                    einzelpreis_cent,
-                    waehrung
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    ean,
-                    name,
-                    "Anfangsbestand",
-                    zeitpunkt,
-                    bestand,
-                    0,
-                    bestand,
-                    "web",
-                    preis_cent,
-                    waehrung
-                )
-            )
+        location_id = initialize_product_location(conn, cursor.lastrowid, bestand)
+        if bestand:
+            record_initial_stock(conn, cursor.lastrowid, location_id, ean, "web")
 
     conn.commit()
     conn.close()
@@ -220,20 +196,15 @@ def produkt_detail(produkt_id):
         """
     ).fetchall()
 
-    # Alle Buchungen dieses Produkts werden über die
-    # zugeordneten Barcodes zusammengeführt.
-    #
-    # Zusätzlich wird über den {{ t('product_name') }}n gesucht,
-    # damit ältere Buchungen aus der Zeit vor der
-    # produkt_id-Migration weiterhin sichtbar bleiben.
+    # Fall back to the unique product name only if the legacy barcode has no assignment.
     basis_where = """
         (
             produkt_id = ? OR (produkt_id IS NULL AND (ean IN (
-                SELECT ean
-                FROM produkt_barcodes
-                WHERE produkt_id = ?
-            )
-            OR (produkt = ? AND (SELECT COUNT(*) FROM produkte WHERE name = ?) = 1)))
+                SELECT ean FROM produkt_barcodes WHERE produkt_id = ?
+            ) OR (
+                produkt = ? AND (SELECT COUNT(*) FROM produkte WHERE name = ?) = 1
+                AND NOT EXISTS (SELECT 1 FROM produkt_barcodes pb WHERE pb.ean = buchungen.ean)
+            )))
         )
     """
 
@@ -345,7 +316,7 @@ def produkt_detail(produkt_id):
     conn.close()
 
     return render_page(
-        DETAIL_HTML,
+        template_name="pages/product.html",
         produkt=produkt,
         barcodes=barcodes,
         alle_produkte=alle_produkte,
@@ -373,6 +344,7 @@ def produkt_zusammenfuehren(quell_id):
         return _message("error_cannot_merge_same_product"), 400
 
     conn = get_db()
+    conn.execute("BEGIN IMMEDIATE")
 
     quelle = conn.execute(
         """
@@ -395,16 +367,6 @@ def produkt_zusammenfuehren(quell_id):
     if quelle is None or ziel is None:
         conn.close()
         return _message("error_product_not_found"), 404
-
-    # Barcodes des Quellprodukts ermitteln
-    quell_barcodes = conn.execute(
-        """
-        SELECT ean
-        FROM produkt_barcodes
-        WHERE produkt_id = ?
-        """,
-        (quell_id,)
-    ).fetchall()
 
     # Bestände addieren
     if (
@@ -448,6 +410,14 @@ def produkt_zusammenfuehren(quell_id):
         )
     )
 
+    conn.execute(
+        """UPDATE buchungen SET produkt=?, produkt_id=?
+           WHERE produkt_id=? OR (produkt_id IS NULL AND ean IN (
+               SELECT ean FROM produkt_barcodes WHERE produkt_id=?
+           ))""",
+        (ziel["name"], ziel_id, quell_id, quell_id),
+    )
+
     # Alle Barcodes zum Zielprodukt verschieben
     conn.execute(
         """
@@ -460,21 +430,6 @@ def produkt_zusammenfuehren(quell_id):
             quell_id
         )
     )
-
-    # Historische Buchungen der verschobenen Barcodes
-    # auf den Namen des Zielprodukts vereinheitlichen
-    for barcode in quell_barcodes:
-        conn.execute(
-            """
-            UPDATE buchungen
-            SET produkt = ?
-            WHERE ean = ?
-            """,
-            (
-                ziel["name"],
-                barcode["ean"]
-            )
-        )
 
     # Merge each location before deleting the source product.
     conn.execute(
@@ -491,7 +446,6 @@ def produkt_zusammenfuehren(quell_id):
         (ziel_id, quell_id),
     )
     conn.execute("DELETE FROM standort_bestaende WHERE produkt_id = ?", (quell_id,))
-    conn.execute("UPDATE buchungen SET produkt_id=? WHERE produkt_id=?", (ziel_id, quell_id))
     recalculate_product_stock(conn, ziel_id)
 
     # Quellprodukt löschen
@@ -524,20 +478,14 @@ def produkt_zusammenfuehren(quell_id):
 )
 def barcode_loeschen(produkt_id, ean):
     conn = get_db()
+    with conn:
+        removed = conn.execute(
+            "DELETE FROM produkt_barcodes WHERE produkt_id=? AND ean=? RETURNING produkt_id",
+            (produkt_id, ean),
+        ).fetchone()
+        if removed:
+            link_legacy_barcode_bookings(conn, ean, produkt_id)
 
-    conn.execute(
-        """
-        DELETE FROM produkt_barcodes
-        WHERE produkt_id = ?
-          AND ean = ?
-        """,
-        (
-            produkt_id,
-            ean
-        ),
-    )
-
-    conn.commit()
     conn.close()
 
     return redirect(f"/produkt/{produkt_id}")
@@ -546,6 +494,7 @@ def barcode_loeschen(produkt_id, ean):
 @products_bp.route("/produkt/<int:produkt_id>/loeschen", methods=["POST"])
 def produkt_loeschen(produkt_id):
     conn = get_db()
+    conn.execute("BEGIN IMMEDIATE")
 
     produkt = conn.execute(
         """
@@ -560,15 +509,23 @@ def produkt_loeschen(produkt_id):
         conn.close()
         return redirect("/")
 
-    if produkt["bestand"] > 0:
+    location_has_stock = conn.execute(
+        "SELECT 1 FROM standort_bestaende WHERE produkt_id=? AND bestand<>0 LIMIT 1",
+        (produkt_id,),
+    ).fetchone()
+    if produkt["bestand"] != 0 or location_has_stock:
         conn.close()
         return redirect(f"/produkt/{produkt_id}")
+
+    for row in conn.execute("SELECT ean FROM produkt_barcodes WHERE produkt_id=?", (produkt_id,)):
+        link_legacy_barcode_bookings(conn, row["ean"], produkt_id)
 
     conn.execute(
         "DELETE FROM produkt_barcodes WHERE produkt_id = ?",
         (produkt_id,),
     )
 
+    conn.execute("DELETE FROM standort_bestaende WHERE produkt_id=?", (produkt_id,))
     conn.execute(
         "DELETE FROM produkte WHERE id = ?",
         (produkt_id,),

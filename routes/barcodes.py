@@ -1,12 +1,10 @@
 from flask import Blueprint, request, redirect, jsonify
-from datetime import datetime
-
-from utils.db import get_db
+from utils.db import get_db, link_legacy_barcode_bookings
 from utils.money import normalize_currency, parse_optional_price_cents
-from utils.render import BARCODE_HTML, render_page
+from utils.render import render_page
 from translation import translate
 from database import get_setting
-from location_inventory import initialize_product_location
+from location_inventory import initialize_product_location, record_initial_stock
 
 barcodes_bp = Blueprint("barcodes", __name__)
 
@@ -30,7 +28,7 @@ def barcode_seite():
     conn.close()
 
     return render_page(
-        BARCODE_HTML,
+        template_name="pages/barcodes.html",
         produkte=produkte
     )
 
@@ -173,44 +171,11 @@ def barcode_speichern():
         )
 
         produkt_id = cursor.lastrowid
-        initialize_product_location(
+        location_id = initialize_product_location(
             conn, produkt_id, bestand, mindestbestand, sollbestand
         )
-
-        if bestand > 0:
-            zeitpunkt = datetime.now().strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
-
-            conn.execute(
-                """
-                INSERT INTO buchungen (
-                    ean,
-                    produkt,
-                    aktion,
-                    zeitpunkt,
-                    menge,
-                    bestand_vorher,
-                    bestand_nachher,
-                    quelle,
-                    einzelpreis_cent,
-                    waehrung
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    ean,
-                    name,
-                    "Anfangsbestand",
-                    zeitpunkt,
-                    bestand,
-                    0,
-                    bestand,
-                    "web",
-                    preis_cent,
-                    waehrung
-                )
-            )
+        if bestand:
+            record_initial_stock(conn, produkt_id, location_id, ean, "web")
 
     elif modus == "bestehend":
 
@@ -302,6 +267,7 @@ def barcode_bearbeiten(ean):
         return _message("error_invalid_action"), 400
 
     conn = get_db()
+    conn.execute("BEGIN IMMEDIATE")
 
     barcode = conn.execute(
         """
@@ -330,6 +296,9 @@ def barcode_bearbeiten(ean):
     if zielprodukt is None:
         conn.close()
         return _message("error_target_product_not_found"), 404
+
+    if produkt_id != neue_produkt_id:
+        link_legacy_barcode_bookings(conn, ean, produkt_id)
 
     conn.execute(
         """

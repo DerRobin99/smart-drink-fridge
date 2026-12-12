@@ -2,7 +2,6 @@
 import os
 import re
 import secrets
-import hmac
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,7 +18,7 @@ sys.path.insert(0, '/app')
 from app import app
 from database import set_setting
 from utils.db import get_db
-from flask import abort, request, session
+from flask import abort, request
 from utils.render import HTML_START, render_page
 from location_inventory import initialize_product_location
 
@@ -54,12 +53,8 @@ def guard():
     if request.method == 'GET' and request.path == '/einstellungen':
         return render_page(HTML_START+'''<h1>Demo settings</h1><p>Administration, integrations, uploads and hardware controls are disabled in this demo.</p><a class="button" href="/einstellungen/inventur">{{ t('stocktake_title') }}</a>''')
     if request.method in {'GET','HEAD'} and request.endpoint in READ:
-        session.setdefault('demo_csrf',secrets.token_urlsafe(32))
         return None
     if request.method == 'POST' and request.endpoint in WRITE:
-        token=session.get('demo_csrf','')
-        if not token or not hmac.compare_digest(token.encode(),request.form.get('demo_csrf','').encode()):
-            abort(400)
         return None
     abort(403)
 
@@ -80,8 +75,6 @@ def demo_headers(response):
     if response.mimetype=='text/html' and not response.direct_passthrough:
         body=response.get_data(as_text=True)
         body=body.replace('</head>', '<style>a[href="/barcode"]{display:none}</style></head>')
-        token=session.setdefault('demo_csrf',secrets.token_urlsafe(32))
-        body=re.sub(r'(<form\b[^>]*\bmethod=["\']post["\'][^>]*>)',lambda m:m[0]+f'<input type="hidden" name="demo_csrf" value="{token}">',body,flags=re.I)
         banner='''<aside style="padding:16px;background:#16334b;color:white;text-align:center">Smart Drink Fridge · Public demo · Shared sample data resets every hour. Do not enter personal data. <a style="color:white" href="https://github.com/DerRobin99/smart-drink-fridge">Install your own</a> · <a style="color:white" href="/einstellungen/inventur">Try stocktake / Inventur</a></aside>'''
         body=re.sub(r'(<body\b[^>]*>)',lambda m:m[0]+banner,body,count=1,flags=re.I)
         response.set_data(body)

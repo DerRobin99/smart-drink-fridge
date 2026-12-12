@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'ar' else 'ltr' }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#2563eb">
+    <meta name="application-name" content="Smart Drink Fridge">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Drink Fridge">
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="icon" href="/static/icons/icon-192.png" sizes="192x192">
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+    <title>{{ t("title") }}</title>
+
+    <script>
+        if ("serviceWorker" in navigator) {
+            window.addEventListener("load", () => {
+                navigator.serviceWorker.register(
+                    "/service-worker.js?v=4",
+                    { updateViaCache: "none" }
+                ).then((registration) => registration.update());
+            });
+        }
+    </script>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=current_version) }}">
+    <style>
+        :root {
+            --accent: {{ theme_accent }};
+            --accent-strong: color-mix(in srgb, {{ theme_accent }} 82%, #0369a1);
+        }
+    </style>
+</head>
+<body>
+<header class="app-bar">
+    <a class="app-brand" href="/dashboard">
+        <img class="brand-mark" src="/static/icons/icon-192.png" alt="">
+        <span>Smart Drink Fridge</span>
+    </a>
+    <nav class="app-nav" aria-label="Main navigation">
+        <a href="/dashboard" {% if current_path in ["/", "/dashboard"] %}class="active"{% endif %}>
+            <span class="nav-icon">⌂</span><span>{{ t("home") }}</span>
+        </a>
+        {% if accounts_enabled and checkout_enabled %}
+        <a href="/checkout" {% if current_path == "/checkout" %}class="active"{% endif %}>
+            <span class="nav-icon">🥤</span><span>{{ t("checkout") }}</span>
+        </a>
+        {% endif %}
+        <a href="/statistik" {% if current_path == "/statistik" %}class="active"{% endif %}>
+            <span class="nav-icon">▥</span><span>{{ t("statistics") }}</span>
+        </a>
+        <a href="/barcode" {% if current_path == "/barcode" %}class="active"{% endif %}>
+            <span class="nav-icon">＋</span><span>{{ t("barcode_add") }}</span>
+        </a>
+        <a href="/einstellungen" {% if current_path == "/einstellungen" %}class="active"{% endif %}>
+            <span class="nav-icon">⚙</span><span>{{ t("settings") }}</span>
+        </a>
+        {% if accounts_enabled and current_user %}
+        <a href="/konto" {% if current_path == "/konto" %}class="active"{% endif %}>
+            <span class="nav-icon">◎</span><span>{{ current_user.name }}</span>
+        </a>
+        {% endif %}
+    </nav>
+</header>

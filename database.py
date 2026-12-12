@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from contextlib import closing
 from migrations import run_migrations
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -16,31 +17,42 @@ def get_db_connection():
     return conn
 
 
+def get_settings(defaults):
+    """Read the selected settings together, with a default for each missing key."""
+    if not defaults:
+        return {}
+    placeholders = ", ".join("?" for _ in defaults)
+    with closing(get_db_connection()) as conn:
+        rows = conn.execute(
+            f"SELECT schluessel, wert FROM einstellungen WHERE schluessel IN ({placeholders})",
+            tuple(defaults),
+        ).fetchall()
+    return {**defaults, **dict(rows)}
 
 
 def get_setting(key, default=None):
-    conn = get_db_connection()
-    row = conn.execute(
-        "SELECT wert FROM einstellungen WHERE schluessel = ?",
-        (key,)
-    ).fetchone()
-    conn.close()
+    with closing(get_db_connection()) as conn:
+        row = conn.execute(
+            "SELECT wert FROM einstellungen WHERE schluessel = ?", (key,)
+        ).fetchone()
     return row["wert"] if row else default
 
 
+def set_settings(values):
+    with closing(get_db_connection()) as conn, conn:
+        conn.executemany(
+            """
+            INSERT INTO einstellungen (schluessel, wert)
+            VALUES (?, ?)
+            ON CONFLICT(schluessel)
+            DO UPDATE SET wert=excluded.wert
+            """,
+            ((key, str(value)) for key, value in values.items()),
+        )
+
+
 def set_setting(key, value):
-    conn = get_db_connection()
-    conn.execute(
-        """
-        INSERT INTO einstellungen (schluessel, wert)
-        VALUES (?, ?)
-        ON CONFLICT(schluessel)
-        DO UPDATE SET wert=excluded.wert
-        """,
-        (key, str(value))
-    )
-    conn.commit()
-    conn.close()
+    set_settings({key: value})
 
 
 def init_db():

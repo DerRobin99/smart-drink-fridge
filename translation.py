@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List
 
@@ -36,11 +37,16 @@ def _language_files(directory: Path) -> Dict[str, Path]:
 
 
 def load_language_file(path: Path) -> Dict[str, str]:
-    translations: Dict[str, str] = {}
-
     if not path.is_file():
-        return translations
+        return {}
+    stat = path.stat()
+    # Return a copy so a caller cannot mutate the cached translation data.
+    return dict(_load_language_file(path, stat.st_mtime_ns, stat.st_size))
 
+
+@lru_cache(maxsize=64)
+def _load_language_file(path: Path, modified_ns: int, size: int) -> Dict[str, str]:
+    translations: Dict[str, str] = {}
     with path.open("r", encoding="utf-8") as file:
         for line_number, raw_line in enumerate(file, start=1):
             line = raw_line.rstrip("\n\r")

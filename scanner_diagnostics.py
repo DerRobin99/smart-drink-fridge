@@ -35,6 +35,15 @@ def _scanner_id(value=None):
     return value
 
 
+def _read_object(path):
+    """Treat corrupt or non-object state as unavailable, not as scanner data."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def publish_local_scanner(scanner_id=None, name=None):
     """Publish a non-secret heartbeat for discovery by a co-located web app."""
     scanner_id = _scanner_id(scanner_id)
@@ -63,7 +72,9 @@ def discover_local_scanners(max_age=90, now=None):
         return discovered
     for path in paths:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = _read_object(path)
+            if payload is None:
+                continue
             scanner_id = _scanner_id(payload.get("scanner_id"))
             updated_at = int(payload.get("updated_at", 0))
             if path.stem != scanner_id or updated_at <= 0 or now - updated_at > max_age:
@@ -80,21 +91,21 @@ def discover_local_scanners(max_age=90, now=None):
 
 
 def read_status():
-    try:
-        return json.loads(status_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return {
-            "running": False,
-            "fps": 0,
-            "last_decode_ms": None,
-            "detected_barcodes": [],
-            "last_scan_at": None,
-            "last_success_at": None,
-            "last_success_ean": None,
-            "last_error": None,
-            "last_error_at": None,
-            "updated_at": None,
-        }
+    state = _read_object(status_path())
+    if state is not None:
+        return state
+    return {
+        "running": False,
+        "fps": 0,
+        "last_decode_ms": None,
+        "detected_barcodes": [],
+        "last_scan_at": None,
+        "last_success_at": None,
+        "last_success_ean": None,
+        "last_error": None,
+        "last_error_at": None,
+        "updated_at": None,
+    }
 
 
 def write_status(**changes):
@@ -126,7 +137,7 @@ def queue_sound_test(pattern, volume):
 def consume_command():
     path = command_path()
     try:
-        command = json.loads(path.read_text(encoding="utf-8"))
+        command = _read_object(path)
         path.unlink(missing_ok=True)
         return command
     except (OSError, ValueError, TypeError):
@@ -154,10 +165,7 @@ def write_remote_diagnostics(scanner_id, state, frame=None):
 
 
 def read_remote_diagnostics(scanner_id):
-    try:
-        return json.loads((remote_diagnostics_dir(scanner_id) / "status.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return None
+    return _read_object(remote_diagnostics_dir(scanner_id) / "status.json")
 
 
 def latest_remote_diagnostics():
@@ -169,7 +177,7 @@ def latest_remote_diagnostics():
         return None, None
     for path in paths:
         try:
-            state = json.loads(path.read_text(encoding="utf-8"))
+            state = _read_object(path)
             if not isinstance(state, dict):
                 continue
             received_at = int(state.get("received_at", 0))
@@ -197,7 +205,7 @@ def queue_remote_command(scanner_id, command):
 def consume_remote_command(scanner_id):
     path = remote_diagnostics_dir(scanner_id) / "command.json"
     try:
-        command = json.loads(path.read_text(encoding="utf-8"))
+        command = _read_object(path)
         path.unlink(missing_ok=True)
         return command
     except (OSError, ValueError, TypeError):

@@ -12,7 +12,7 @@ from routes.products import products_bp
 from routes.language import language_bp
 from routes.inventory import inventory_bp
 from routes.barcodes import barcodes_bp
-from utils.render import HTML_START, configure_rendering, render_page
+from utils.render import configure_rendering, render_page
 from routes.settings import create_settings_blueprint
 from routes.home_assistant import home_assistant_bp
 from routes.auth import auth_bp
@@ -29,6 +29,9 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
 )
+from utils.csrf import init_csrf
+init_csrf(app)
+
 app.register_blueprint(setup_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(scanner_diagnostics_bp)
@@ -369,7 +372,6 @@ configure_rendering(
 
 settings_bp = create_settings_blueprint(
     render_page=render_page,
-    html_start=HTML_START,
     available_languages=available_languages,
     get_update_info=get_update_info,
     current_version=CURRENT_VERSION,

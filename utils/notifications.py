@@ -5,7 +5,7 @@ import os
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-from database import get_setting, set_setting
+from database import get_settings, set_settings
 
 
 PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json"
@@ -40,27 +40,33 @@ def decrypt_secret(value):
 
 def save_pushover_credentials(user_key=None, app_token=None, clear=False):
     if clear:
-        set_setting("pushover_user_encrypted", "")
-        set_setting("pushover_token_encrypted", "")
-        set_setting("pushover_env_fallback_disabled", "1")
+        set_settings({
+            "pushover_user_encrypted": "",
+            "pushover_token_encrypted": "",
+            "pushover_env_fallback_disabled": "1",
+        })
         return
+    values = {}
     if user_key:
-        set_setting("pushover_user_encrypted", encrypt_secret(user_key))
+        values["pushover_user_encrypted"] = encrypt_secret(user_key)
     if app_token:
-        set_setting("pushover_token_encrypted", encrypt_secret(app_token))
+        values["pushover_token_encrypted"] = encrypt_secret(app_token)
+    if values:
+        set_settings(values)
 
 
 def get_pushover_credentials():
-    encrypted_user = get_setting("pushover_user_encrypted", "")
-    encrypted_token = get_setting("pushover_token_encrypted", "")
-    user_key = decrypt_secret(encrypted_user)
-    app_token = decrypt_secret(encrypted_token)
+    settings = get_settings({
+        "pushover_user_encrypted": "",
+        "pushover_token_encrypted": "",
+        "pushover_env_fallback_disabled": "0",
+    })
+    user_key = decrypt_secret(settings["pushover_user_encrypted"])
+    app_token = decrypt_secret(settings["pushover_token_encrypted"])
     if user_key and app_token:
         return user_key, app_token, "database"
 
-    env_disabled = get_setting(
-        "pushover_env_fallback_disabled", "0"
-    ).lower() in {"1", "true", "yes", "on"}
+    env_disabled = settings["pushover_env_fallback_disabled"].lower() in {"1", "true", "yes", "on"}
     if not env_disabled:
         env_user = os.environ.get("PUSHOVER_USER", "").strip()
         env_token = os.environ.get("PUSHOVER_TOKEN", "").strip()
@@ -77,12 +83,10 @@ def pushover_configured():
 def notification_enabled(event):
     if event not in PUSHOVER_EVENTS:
         return False
-    enabled = get_setting("pushover_enabled", "0").lower() in {
-        "1", "true", "yes", "on"
-    }
-    selected = get_setting(PUSHOVER_EVENTS[event], "0").lower() in {
-        "1", "true", "yes", "on"
-    }
+    event_key = PUSHOVER_EVENTS[event]
+    settings = get_settings({"pushover_enabled": "0", event_key: "0"})
+    enabled = settings["pushover_enabled"].lower() in {"1", "true", "yes", "on"}
+    selected = settings[event_key].lower() in {"1", "true", "yes", "on"}
     return enabled and selected
 
 

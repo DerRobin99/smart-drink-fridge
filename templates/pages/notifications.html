@@ -1,0 +1,90 @@
+{% include "fragments/page_start.html" %}
+<a class="zurueck" href="/einstellungen">
+    ← {{ t("back_to_settings") }}
+</a>
+<div class="page-hero">
+    <div>
+        <div class="eyebrow">Pushover</div>
+        <h1>🔔 {{ t("pushover_notifications") }}</h1>
+        <p>{{ t("pushover_settings_description") }}</p>
+    </div>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+        <div class="success-message">{{ message }}</div>
+    {% endfor %}
+{% endwith %}
+
+<div class="card">
+    <h2>{{ t("pushover_access_data") }}</h2>
+    <p style="color:var(--muted);line-height:1.6;">
+        {{ t("pushover_secret_notice") }}
+    </p>
+    <div style="margin:14px 0;color:{% if configured %}#86efac{% else %}#fbbf24{% endif %};font-weight:700;">
+        {% if configured %}
+            ✓ {{ t("pushover_configured") }}
+            {% if credential_source == "environment" %}
+                ({{ t("legacy_env_configuration") }})
+            {% endif %}
+        {% else %}
+            {{ t("pushover_not_configured") }}
+        {% endif %}
+    </div>
+
+    <form method="post" style="display:grid;gap:18px;">
+        <label style="display:flex;gap:12px;align-items:center;">
+            <input type="checkbox" name="pushover_enabled"
+                   {% if enabled %}checked{% endif %}>
+            <strong>{{ t("enable_pushover") }}</strong>
+        </label>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;">
+            <label>
+                <strong>{{ t("pushover_user_key") }}</strong>
+                <input type="password" name="pushover_user"
+                       autocomplete="new-password"
+                       placeholder="{{ t('leave_blank_to_keep') }}"
+                       style="width:100%;margin-top:8px;">
+            </label>
+            <label>
+                <strong>{{ t("pushover_app_token") }}</strong>
+                <input type="password" name="pushover_token"
+                       autocomplete="new-password"
+                       placeholder="{{ t('leave_blank_to_keep') }}"
+                       style="width:100%;margin-top:8px;">
+            </label>
+        </div>
+
+        <h3 style="margin-bottom:0;">{{ t("notify_me_for") }}</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;">
+            {% for event, label_key in event_labels.items() %}
+            <label style="display:flex;gap:10px;align-items:center;padding:12px;border:1px solid var(--border);border-radius:12px;">
+                <input type="checkbox" name="event_{{ event }}"
+                       {% if selected_events[event] %}checked{% endif %}>
+                <span>{{ t(label_key) }}</span>
+            </label>
+            {% endfor %}
+        </div>
+
+        {% if configured %}
+        <label style="display:flex;gap:10px;align-items:center;color:#fca5a5;">
+            <input type="checkbox" name="clear_credentials" value="1">
+            <span>{{ t("delete_pushover_credentials") }}</span>
+        </label>
+        {% endif %}
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button class="plus" type="submit">{{ t("save") }}</button>
+        </div>
+    </form>
+
+    {% if configured %}
+    <form method="post" action="/einstellungen/benachrichtigungen/test"
+          style="margin-top:14px;">
+        <button class="filter" type="submit">
+            🔔 {{ t("send_test_notification") }}
+        </button>
+    </form>
+    {% endif %}
+</div>

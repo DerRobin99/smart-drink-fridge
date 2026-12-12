@@ -1,6 +1,7 @@
 """Integration tests for the public web, inventory, and product routes."""
 
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -25,6 +26,8 @@ def expect(response, status):
 
 try:
     from app import app
+    from csrf_support import CsrfClient
+    app.test_client_class = CsrfClient
 
     app.config.update(TESTING=True)
     client = app.test_client()
@@ -74,6 +77,10 @@ try:
     assert product["waehrung"] == "EUR"
     assert 'name="waehrung"' not in client.get("/barcode").get_data(as_text=True)
     product_id = product["id"]
+    assert tuple(conn.execute(
+        "SELECT produkt_id,standort_id,menge FROM buchungen WHERE ean=?",
+        ("4000000000001",),
+    ).fetchone()) == (product_id, 1, 5)
     conn.close()
 
     products = client.get("/api/products").get_json()["products"]
@@ -209,8 +216,54 @@ try:
     conn.execute("UPDATE produkte SET bestand = 0 WHERE id = ?", (product_id,))
     conn.commit()
     conn.close()
+    # An inconsistent cached total must not allow deletion of real location stock.
+    expect(client.post(f"/produkt/{product_id}/loeschen"), 302)
+    expect(client.get(f"/produkt/{product_id}"), 200)
+    with sqlite3.connect(database_file.name) as conn:
+        conn.execute("UPDATE standort_bestaende SET bestand=0 WHERE produkt_id=?", (product_id,))
     expect(client.post(f"/produkt/{product_id}/loeschen"), 302)
     expect(client.get(f"/produkt/{product_id}"), 404)
+
+    # Activity follows the stored product, falls back to a legacy barcode,
+    # and renders deleted product names without a dead link.
+    with sqlite3.connect(database_file.name) as conn:
+        conn.execute("INSERT INTO standorte(id,name) VALUES(99,'Reserve')")
+        reserve_id = conn.execute("INSERT INTO produkte(name,bestand) VALUES('Reserve Only',4)").lastrowid
+        conn.execute("INSERT INTO standort_bestaende(produkt_id,standort_id,bestand) VALUES(?,99,4)", (reserve_id,))
+        linked_id = conn.execute("INSERT INTO produkte(name) VALUES('Previous product')").lastrowid
+        conn.execute("INSERT INTO produkt_barcodes(ean,produkt_id) VALUES('history-code',?)", (reserve_id,))
+        conn.executemany(
+            "INSERT INTO buchungen(ean,produkt,aktion,produkt_id) VALUES('history-code',?,'Test',?)",
+            [("Legacy booking", None), ("Stored booking", linked_id), ("Deleted product", 99999)],
+        )
+    client.set_cookie("lang", "de")
+    dashboard = client.get("/dashboard").get_data(as_text=True)
+    assert f'<a href="/produkt/{reserve_id}">Legacy booking</a>' in dashboard
+    assert f'<a href="/produkt/{linked_id}">Stored booking</a>' in dashboard
+    assert ">Deleted product</a>" not in dashboard and "Deleted product" in dashboard
+    card = next(part for part in dashboard.split("</article>") if "Reserve Only</a>" in part)
+    assert re.search(r"Gesamt</small>\s*4", card)
+    assert "Standard: 0" in card
+    assert re.search(r'<button class="minus"[^>]+disabled', card)
+    response = client.post(f"/bestand/{reserve_id}/minus", data={"next": "/dashboard"}, follow_redirects=True)
+    assert "Für diese Entnahme ist nicht genügend Bestand vorhanden." in response.get_data(as_text=True)
+    with sqlite3.connect(database_file.name) as conn:
+        assert conn.execute("SELECT bestand FROM produkte WHERE id=?", (reserve_id,)).fetchone()[0] == 4
+
+    expect(client.post("/barcode/history-code/bearbeiten", data={
+        "produkt_id": linked_id, "menge": 1, "aktion": "entnehmen",
+    }), 302)
+    assert f'<a href="/produkt/{reserve_id}">Legacy booking</a>' in client.get("/dashboard").get_data(as_text=True)
+    with sqlite3.connect(database_file.name) as conn:
+        conn.execute("""INSERT INTO buchungen(ean,produkt,aktion)
+                        VALUES ('history-code','Before removing barcode','Test')""")
+    expect(client.post(f"/produkt/{linked_id}/barcode/history-code/loeschen"), 302)
+    expect(client.post("/barcode/speichern", data={
+        "modus": "bestehend", "ean": "history-code", "produkt_id": reserve_id,
+    }), 302)
+    page = client.get("/dashboard").get_data(as_text=True)
+    assert f'<a href="/produkt/{linked_id}">Before removing barcode</a>' in page
+    assert f'<a href="/produkt/{reserve_id}">Legacy booking</a>' in page
 
     print("All route and inventory integration tests passed.")
 finally:

@@ -5,11 +5,13 @@ import os
 import re
 import secrets
 import sqlite3
+from contextlib import closing
 
-from flask import Blueprint, abort, redirect, request
+from flask import Blueprint, abort, current_app, redirect, request
 
 from database import get_setting, set_setting
-from location_inventory import recalculate_product_stock
+from location_inventory import recalculate_product_stock, record_inventory_correction
+from routes.home_assistant import sync_home_assistant_shopping_list_data
 from scanner_diagnostics import discover_local_scanners
 from translation import translate
 from utils.auth import admin_required, current_user
@@ -103,7 +105,15 @@ def _render(token=None):
         <div class="card"><h2>{{ t("scanner_devices") }}</h2><form method="post" action="/einstellungen/scanner/anlegen" class="form-grid"><input name="name" required placeholder="{{ t('scanner_name') }}"><input name="scanner_id" required pattern="[A-Za-z0-9._-]+" placeholder="kitchen-1"><select name="location_id">{% for location in locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select><button class="plus">{{ t("create_scanner") }}</button></form>
         {% if pending_scanners %}<h3>{{ t("pending_scanner_pairings") }}</h3><p>{{ t("pending_scanner_pairings_desc") }}</p>{% for scanner in pending_scanners %}<form method="post" action="/einstellungen/scanner/kopplung/{{ scanner.scanner_id }}/bestaetigen" class="form-grid"><strong>{{ scanner.name }}</strong><code>{{ scanner.scanner_id }}</code><select name="location_id">{% for location in locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select><button class="plus">{{ t("approve_and_add") }}</button></form>{% endfor %}{% endif %}
         <p>{{ t("local_scanner_discovery_desc") }}</p>
-        <table><thead><tr><th>{{ t("scanner_name") }}</th><th>ID</th><th>{{ t("location") }}</th><th>{{ t("status") }}</th><th>{{ t("last_contact") }}</th><th></th></tr></thead><tbody>{% for scanner in scanners %}<tr><form method="post" action="/einstellungen/scanner/{{ scanner.id }}/bearbeiten"><td><input name="name" required maxlength="100" value="{{ scanner.name }}">{% if scanner.lokal_erkannt %}<small>{{ t("automatically_detected") }}</small>{% endif %}</td><td><code>{{ scanner.scanner_id }}</code></td><td><select name="location_id">{% for location in locations %}<option value="{{ location.id }}" {% if location.id == scanner.standort_id %}selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></td><td><select name="active"><option value="1" {% if scanner.aktiv %}selected{% endif %}>{{ t("active") }}</option><option value="0" {% if not scanner.aktiv %}selected{% endif %}>{{ t("inactive") }}</option></select></td><td>{{ scanner.letzter_kontakt or '—' }}</td><td><button class="filter">{{ t("save") }}</button></td></form></tr>{% endfor %}</tbody></table></div>
+        <table><thead><tr><th>{{ t("scanner_name") }}</th><th>ID</th><th>{{ t("location") }}</th><th>{{ t("status") }}</th><th>{{ t("last_contact") }}</th><th></th></tr></thead>
+        <tbody>{% for scanner in scanners %}<tr>
+          <td><input form="scanner-{{ scanner.id }}" name="name" required maxlength="100" value="{{ scanner.name }}">{% if scanner.lokal_erkannt %}<small>{{ t("automatically_detected") }}</small>{% endif %}</td>
+          <td><code>{{ scanner.scanner_id }}</code></td>
+          <td><select form="scanner-{{ scanner.id }}" name="location_id">{% for location in locations %}<option value="{{ location.id }}" {% if location.id == scanner.standort_id %}selected{% endif %}>{{ location.name }}</option>{% endfor %}</select></td>
+          <td><select form="scanner-{{ scanner.id }}" name="active"><option value="1" {% if scanner.aktiv %}selected{% endif %}>{{ t("active") }}</option><option value="0" {% if not scanner.aktiv %}selected{% endif %}>{{ t("inactive") }}</option></select></td>
+          <td>{{ scanner.letzter_kontakt or '—' }}</td>
+          <td><form id="scanner-{{ scanner.id }}" method="post" action="/einstellungen/scanner/{{ scanner.id }}/bearbeiten"><button class="filter">{{ t("save") }}</button></form></td>
+        </tr>{% endfor %}</tbody></table></div>
         <div class="card"><h2>{{ t("transfer_stock") }}</h2><form method="post" action="/einstellungen/standorte/umlagern" class="form-grid"><select name="product_id">{% for product in products %}<option value="{{ product.id }}">{{ product.name }}</option>{% endfor %}</select><select name="from_location_id">{% for location in locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select><select name="to_location_id">{% for location in locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}</select><input name="quantity" type="number" min="1" value="1"><button class="filter">{{ t("transfer") }}</button></form></div>
         <div class="card"><h2>{{ t("stock_by_location") }}</h2><table><thead><tr><th>{{ t("product") }}</th><th>{{ t("location") }}</th><th>{{ t("stock") }}</th><th>{{ t("minimum_stock") }}</th><th>{{ t("target_stock") }}</th><th></th></tr></thead><tbody>{% for stock in stocks %}<tr><td>{{ stock.product_name }}</td><td>{{ stock.location_name }}</td><td><input form="stock-{{ stock.produkt_id }}-{{ stock.standort_id }}" name="stock" type="number" min="0" value="{{ stock.bestand }}" style="width:90px"></td><td><input form="stock-{{ stock.produkt_id }}-{{ stock.standort_id }}" name="minimum" type="number" min="0" value="{{ stock.mindestbestand }}" style="width:90px"></td><td><input form="stock-{{ stock.produkt_id }}-{{ stock.standort_id }}" name="target" type="number" min="0" value="{{ stock.sollbestand }}" style="width:90px"></td><td><form id="stock-{{ stock.produkt_id }}-{{ stock.standort_id }}" method="post" action="/einstellungen/standorte/bestand"><input type="hidden" name="product_id" value="{{ stock.produkt_id }}"><input type="hidden" name="location_id" value="{{ stock.standort_id }}"><button class="filter">{{ t("save") }}</button></form></td></tr>{% endfor %}</tbody></table></div></body></html>
         """,
@@ -231,6 +241,7 @@ def approve_scanner_pairing(scanner_id):
     if not pairing or not location:
         conn.close()
         abort(404)
+    scanner_id = pairing["scanner_id"]
     token = base64.urlsafe_b64encode(hmac.new(
         os.environ["SECRET_KEY"].encode(),
         f"{scanner_id}:{pairing['secret_hash']}".encode(),
@@ -271,38 +282,74 @@ def _ensure_stock(conn, product_id, location_id):
     )
 
 
+def _refresh_shopping_list():
+    try:
+        sync_home_assistant_shopping_list_data()
+    except Exception as exc:
+        current_app.logger.warning("Home-Assistant-Sync nach Standortänderung fehlgeschlagen: %s", exc)
+
+
 @locations_bp.post("/einstellungen/standorte/bestand")
 @admin_required
 def update_location_stock():
-    product_id = _form_int("product_id"); location_id = _form_int("location_id")
-    stock = max(0, _form_int("stock")); minimum = max(0, _form_int("minimum")); target = max(0, _form_int("target"))
-    conn = get_db()
-    with conn:
+    product_id = _form_int("product_id")
+    location_id = _form_int("location_id")
+    stock = _form_int("stock")
+    minimum = _form_int("minimum")
+    target = _form_int("target")
+    if not all(0 <= value <= 1_000_000 for value in (stock, minimum, target)):
+        abort(400)
+    user = current_user()
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
         _ensure_stock(conn, product_id, location_id)
-        conn.execute("UPDATE standort_bestaende SET bestand=?, mindestbestand=?, sollbestand=? WHERE produkt_id=? AND standort_id=?", (stock, minimum, target, product_id, location_id))
+        before = conn.execute(
+            "SELECT bestand FROM standort_bestaende WHERE produkt_id=? AND standort_id=?",
+            (product_id, location_id),
+        ).fetchone()[0]
+        conn.execute(
+            "UPDATE standort_bestaende SET bestand=?, mindestbestand=?, sollbestand=? WHERE produkt_id=? AND standort_id=?",
+            (stock, minimum, target, product_id, location_id),
+        )
         recalculate_product_stock(conn, product_id)
-    conn.close()
+        record_inventory_correction(conn, product_id, location_id, before, stock, user["id"], user["name"])
+    _refresh_shopping_list()
     return redirect("/einstellungen/standorte")
 
 
 @locations_bp.post("/einstellungen/standorte/umlagern")
 @admin_required
 def transfer_stock():
-    product_id = _form_int("product_id"); source = _form_int("from_location_id"); target = _form_int("to_location_id"); quantity = max(1, _form_int("quantity"))
-    if source == target:
+    product_id = _form_int("product_id")
+    source = _form_int("from_location_id")
+    target = _form_int("to_location_id")
+    quantity = _form_int("quantity")
+    if source == target or not 1 <= quantity <= 1_000_000:
         abort(400)
-    conn = get_db()
-    conn.execute("BEGIN IMMEDIATE")
-    _ensure_stock(conn, product_id, source)
-    _ensure_stock(conn, product_id, target)
-    available = conn.execute("SELECT bestand FROM standort_bestaende WHERE produkt_id=? AND standort_id=?", (product_id, source)).fetchone()[0]
-    if available < quantity:
-        conn.close(); abort(409)
     user = current_user()
-    with conn:
-        conn.execute("UPDATE standort_bestaende SET bestand=bestand-? WHERE produkt_id=? AND standort_id=?", (quantity, product_id, source))
-        conn.execute("UPDATE standort_bestaende SET bestand=bestand+? WHERE produkt_id=? AND standort_id=?", (quantity, product_id, target))
-        conn.execute("INSERT INTO bestands_umlagerungen (produkt_id, von_standort_id, zu_standort_id, menge, benutzer_name) VALUES (?, ?, ?, ?, ?)", (product_id, source, target, quantity, user["name"] if user else None))
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_stock(conn, product_id, source)
+        _ensure_stock(conn, product_id, target)
+        available = conn.execute(
+            "SELECT bestand FROM standort_bestaende WHERE produkt_id=? AND standort_id=?",
+            (product_id, source),
+        ).fetchone()[0]
+        if available < quantity:
+            abort(409)
+        conn.execute(
+            "UPDATE standort_bestaende SET bestand=bestand-? WHERE produkt_id=? AND standort_id=?",
+            (quantity, product_id, source),
+        )
+        conn.execute(
+            "UPDATE standort_bestaende SET bestand=bestand+? WHERE produkt_id=? AND standort_id=?",
+            (quantity, product_id, target),
+        )
+        conn.execute(
+            """INSERT INTO bestands_umlagerungen
+               (produkt_id, von_standort_id, zu_standort_id, menge, benutzer_name) VALUES (?, ?, ?, ?, ?)""",
+            (product_id, source, target, quantity, user["name"]),
+        )
         recalculate_product_stock(conn, product_id)
-    conn.close()
+    _refresh_shopping_list()
     return redirect("/einstellungen/standorte")

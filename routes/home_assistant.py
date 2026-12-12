@@ -74,10 +74,6 @@ def sync_home_assistant_shopping_list_data():
             ORDER BY s.name COLLATE NOCASE, p.name COLLATE NOCASE
             """
         ).fetchall()
-        tracked = {
-            row["sync_key"]: row["item_name"]
-            for row in conn.execute("SELECT sync_key, item_name FROM ha_location_sync")
-        }
     else:
         products = conn.execute(
             """
@@ -88,10 +84,13 @@ def sync_home_assistant_shopping_list_data():
             ORDER BY name COLLATE NOCASE
             """
         ).fetchall()
-        tracked = {
-            str(row["produkt_id"]): row["item_name"]
-            for row in conn.execute("SELECT produkt_id, item_name FROM ha_shopping_sync")
-        }
+
+    # Include the previous scope so its entries can be removed after a switch.
+    tracked = dict(conn.execute("""
+        SELECT CAST(produkt_id AS TEXT), item_name FROM ha_shopping_sync
+        UNION ALL
+        SELECT sync_key, item_name FROM ha_location_sync
+    """))
 
     headers = {
         "Authorization": f"Bearer {ha_token}",
@@ -102,25 +101,26 @@ def sync_home_assistant_shopping_list_data():
     removed = []
     unchanged = []
 
+    def remove_tracked_item(sync_key, item_name):
+        response = requests.post(
+            f"{ha_url}/api/services/shopping_list/remove_item",
+            headers=headers,
+            json={"name": item_name},
+            timeout=10,
+        )
+        response.raise_for_status()
+        if ":" in sync_key:
+            conn.execute("DELETE FROM ha_location_sync WHERE sync_key=?", (sync_key,))
+        else:
+            conn.execute("DELETE FROM ha_shopping_sync WHERE produkt_id=?", (sync_key,))
+        conn.commit()
+        removed.append(item_name)
+
     try:
-        needed_product_ids = {product["sync_key"] for product in products}
-
-        for sync_key, old_item in list(tracked.items()):
-            if sync_key not in needed_product_ids:
-                response = requests.post(
-                    f"{ha_url}/api/services/shopping_list/remove_item",
-                    headers=headers,
-                    json={"name": old_item},
-                    timeout=10,
-                )
-                response.raise_for_status()
-
-                if separate:
-                    conn.execute("DELETE FROM ha_location_sync WHERE sync_key=?", (sync_key,))
-                else:
-                    conn.execute("DELETE FROM ha_shopping_sync WHERE produkt_id=?", (int(sync_key),))
-                conn.commit()
-                removed.append(old_item)
+        needed_keys = {product["sync_key"] for product in products}
+        for sync_key, old_item in tracked.items():
+            if sync_key not in needed_keys:
+                remove_tracked_item(sync_key, old_item)
 
         for product in products:
             quantity = product["sollbestand"] - product["bestand"]
@@ -133,19 +133,7 @@ def sync_home_assistant_shopping_list_data():
                 continue
 
             if old_item:
-                response = requests.post(
-                    f"{ha_url}/api/services/shopping_list/remove_item",
-                    headers=headers,
-                    json={"name": old_item},
-                    timeout=10,
-                )
-                response.raise_for_status()
-                if separate:
-                    conn.execute("DELETE FROM ha_location_sync WHERE sync_key=?", (product["sync_key"],))
-                else:
-                    conn.execute("DELETE FROM ha_shopping_sync WHERE produkt_id=?", (product["id"],))
-                conn.commit()
-                removed.append(old_item)
+                remove_tracked_item(product["sync_key"], old_item)
 
             response = requests.post(
                 f"{ha_url}/api/services/shopping_list/add_item",

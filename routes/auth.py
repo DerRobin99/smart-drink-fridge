@@ -311,6 +311,7 @@ def _render_user_statistics(user, admin_view=False):
     if modifier:
         period_sql = (
             " AND zeitpunkt >= datetime('now', 'localtime', ?)"
+            " AND date(zeitpunkt) IS NOT NULL"
         )
         period_params.append(modifier)
 
@@ -328,7 +329,8 @@ def _render_user_statistics(user, admin_view=False):
             COUNT(*) AS buchungen,
             COALESCE(SUM(-menge), 0) AS getraenke,
             COUNT(DISTINCT date(zeitpunkt)) AS aktive_tage,
-            MIN(zeitpunkt) AS erste_buchung,
+            SUM(CASE WHEN date(zeitpunkt) IS NOT NULL THEN -menge ELSE 0 END) AS datierte_getraenke,
+            MIN(CASE WHEN date(zeitpunkt) IS NOT NULL THEN zeitpunkt END) AS erste_buchung,
             MAX(zeitpunkt) AS letzte_buchung
         FROM buchungen
         WHERE {base_where}{period_sql}
@@ -376,7 +378,7 @@ def _render_user_statistics(user, admin_view=False):
         SELECT date(zeitpunkt) AS datum,
                COALESCE(SUM(-menge), 0) AS getraenke
         FROM buchungen
-        WHERE {base_where}{period_sql}
+        WHERE {base_where}{period_sql} AND date(zeitpunkt) IS NOT NULL
         GROUP BY date(zeitpunkt)
         ORDER BY datum DESC
         LIMIT 30
@@ -390,7 +392,7 @@ def _render_user_statistics(user, admin_view=False):
         SELECT CAST(strftime('%w', zeitpunkt) AS INTEGER) AS weekday,
                COALESCE(SUM(-menge), 0) AS getraenke
         FROM buchungen
-        WHERE {base_where}{period_sql}
+        WHERE {base_where}{period_sql} AND date(zeitpunkt) IS NOT NULL
         GROUP BY strftime('%w', zeitpunkt)
         ORDER BY getraenke DESC
         """,
@@ -421,7 +423,7 @@ def _render_user_statistics(user, admin_view=False):
             END AS slot,
             COALESCE(SUM(-menge), 0) AS getraenke
         FROM buchungen
-        WHERE {base_where}{period_sql}
+        WHERE {base_where}{period_sql} AND date(zeitpunkt) IS NOT NULL
         GROUP BY slot
         ORDER BY getraenke DESC
         """,
@@ -440,17 +442,20 @@ def _render_user_statistics(user, admin_view=False):
     conn.close()
 
     active_days = summary["aktive_tage"] or 0
-    average_active_day = (
-        summary["getraenke"] / active_days if active_days else 0
-    )
+    dated_drinks = summary["datierte_getraenke"] or 0
+    average_active_day = dated_drinks / active_days if active_days else 0
     if period_days:
         average_calendar_day = summary["getraenke"] / period_days
-    elif summary["erste_buchung"]:
-        first = datetime.fromisoformat(summary["erste_buchung"])
-        calendar_days = max((datetime.now() - first).days + 1, 1)
-        average_calendar_day = summary["getraenke"] / calendar_days
     else:
         average_calendar_day = 0
+        if summary["erste_buchung"]:
+            try:
+                first = datetime.fromisoformat(summary["erste_buchung"])
+            except (TypeError, ValueError):
+                pass
+            else:
+                calendar_days = max((datetime.now(first.tzinfo) - first).days + 1, 1)
+                average_calendar_day = dated_drinks / calendar_days
 
     return render_page(
         HTML_START + """
@@ -789,7 +794,7 @@ def user_management():
                     try {
                         const response = await fetch(
                             "/einstellungen/benutzer/rfid-anlernen/start",
-                            {method: "POST", cache: "no-store"}
+                            {method: "POST", cache: "no-store", headers: {"X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content}}
                         );
                         if (!response.ok) throw new Error();
                         const data = await response.json();
@@ -856,7 +861,7 @@ def user_management():
                     try {
                         const startResponse = await fetch(
                             "/einstellungen/benutzer/rfid-anlernen/start",
-                            {method: "POST", cache: "no-store"}
+                            {method: "POST", cache: "no-store", headers: {"X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content}}
                         );
                         if (!startResponse.ok) throw new Error();
                         const {token} = await startResponse.json();
@@ -882,7 +887,7 @@ def user_management():
                             const body = new URLSearchParams({token});
                             const assignResponse = await fetch(
                                 "/einstellungen/benutzer/" + userId + "/rfid-zuordnen",
-                                {method: "POST", body}
+                                {method: "POST", body, headers: {"X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content}}
                             );
                             const result = await assignResponse.json();
                             if (!assignResponse.ok || !result.success) {

@@ -3,6 +3,7 @@ import hmac
 import os
 import secrets
 import time
+from contextlib import closing
 from functools import wraps
 
 from flask import abort, redirect, session
@@ -14,13 +15,10 @@ from utils.db import get_db
 RFID_ENROLLMENT_SECONDS = 60
 
 
-def accounts_enabled():
-    return get_setting("benutzerkonten_aktiv", "0").lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+def accounts_enabled(value=None):
+    if value is None:
+        value = get_setting("benutzerkonten_aktiv", "0")
+    return value.lower() in {"1", "true", "yes", "on"}
 
 
 def normalize_rfid(value):
@@ -75,52 +73,14 @@ def start_rfid_enrollment():
     return token
 
 
-def capture_rfid_enrollment(uid):
-    conn = get_db()
-    rows = conn.execute(
-        """
-        SELECT schluessel, wert FROM einstellungen
-        WHERE schluessel IN ('rfid_anlernen_token', 'rfid_anlernen_bis')
-        """
-    ).fetchall()
-    values = {row["schluessel"]: row["wert"] for row in rows}
-    try:
-        active = (
-            bool(values.get("rfid_anlernen_token"))
-            and int(values.get("rfid_anlernen_bis", "0")) >= int(time.time())
-        )
-    except ValueError:
-        active = False
-    if not active:
-        conn.close()
-        return False
-
-    digest = hash_rfid(uid)
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO einstellungen (schluessel, wert)
-            VALUES ('rfid_anlernen_hash', ?)
-            ON CONFLICT(schluessel) DO UPDATE SET wert = excluded.wert
-            """,
-            (digest,),
-        )
-    conn.close()
-    return True
+def _enrollment_values(conn):
+    return dict(conn.execute(
+        """SELECT schluessel,wert FROM einstellungen WHERE schluessel IN
+           ('rfid_anlernen_token','rfid_anlernen_bis','rfid_anlernen_hash')"""
+    ).fetchall())
 
 
-def rfid_enrollment_status(token):
-    conn = get_db()
-    rows = conn.execute(
-        """
-        SELECT schluessel, wert FROM einstellungen
-        WHERE schluessel IN (
-            'rfid_anlernen_token', 'rfid_anlernen_bis', 'rfid_anlernen_hash'
-        )
-        """
-    ).fetchall()
-    conn.close()
-    values = {row["schluessel"]: row["wert"] for row in rows}
+def _enrollment_status(values, token):
     if not token or not hmac.compare_digest(
         token.encode(), values.get("rfid_anlernen_token", "").encode()
     ):
@@ -133,30 +93,44 @@ def rfid_enrollment_status(token):
     return "captured" if values.get("rfid_anlernen_hash") else "waiting"
 
 
-def consume_rfid_enrollment(token):
-    if rfid_enrollment_status(token) != "captured":
-        return None
-    conn = get_db()
-    row = conn.execute(
-        "SELECT wert FROM einstellungen WHERE schluessel = 'rfid_anlernen_hash'"
-    ).fetchone()
-    digest = row["wert"] if row else None
-    with conn:
-        conn.execute(
-            """
-            UPDATE einstellungen SET wert = ''
-            WHERE schluessel IN (
-                'rfid_anlernen_token', 'rfid_anlernen_bis', 'rfid_anlernen_hash'
+def capture_rfid_enrollment(uid):
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        values = _enrollment_values(conn)
+        status = _enrollment_status(values, values.get("rfid_anlernen_token"))
+        if status not in {"waiting", "captured"}:
+            return False
+        # Once shown as captured, a second card must not replace the first.
+        if status == "waiting":
+            conn.execute(
+                """INSERT INTO einstellungen(schluessel,wert) VALUES('rfid_anlernen_hash',?)
+                   ON CONFLICT(schluessel) DO UPDATE SET wert=excluded.wert""",
+                (hash_rfid(uid),),
             )
-            """
+        return True
+
+
+def rfid_enrollment_status(token):
+    with closing(get_db()) as conn:
+        return _enrollment_status(_enrollment_values(conn), token)
+
+
+def consume_rfid_enrollment(token):
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        values = _enrollment_values(conn)
+        if _enrollment_status(values, token) != "captured":
+            return None
+        conn.execute(
+            """UPDATE einstellungen SET wert='' WHERE schluessel IN
+               ('rfid_anlernen_token','rfid_anlernen_bis','rfid_anlernen_hash')"""
         )
-    conn.close()
-    return digest
+        return values['rfid_anlernen_hash']
 
 
-def current_user():
+def current_user(*, accounts_active=None):
     user_id = session.get("user_id")
-    if not user_id or not accounts_enabled():
+    if not user_id or not (accounts_enabled() if accounts_active is None else accounts_active):
         return None
 
     conn = get_db()

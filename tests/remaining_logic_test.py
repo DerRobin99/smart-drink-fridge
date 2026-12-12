@@ -20,6 +20,8 @@ try:
     from utils import auth
 
     app_module.app.config.update(TESTING=True)
+    from csrf_support import CsrfClient
+    app_module.app.test_client_class = CsrfClient
     client = app_module.app.test_client()
 
     assert app_module.version_tuple("v1.2.3") == (1, 2, 3)

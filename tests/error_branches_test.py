@@ -15,6 +15,8 @@ os.environ["UPDATE_CHECKER_ENABLED"] = "false"
 
 try:
     from app import app
+    from csrf_support import CsrfClient
+    app.test_client_class = CsrfClient
 
     app.config.update(TESTING=True)
     client = app.test_client()

@@ -1,0 +1,294 @@
+{% include "fragments/page_start.html" %}
+<a class="zurueck" href="/dashboard">{{ t('back_to_fridge') }}</a>
+
+<h1>{{ t('barcode_add') }}</h1>
+
+<div class="card">
+    <h2>{{ t('product_lookup') }}</h2>
+
+    <div>
+        <input
+            id="lookup-ean"
+            placeholder="{{ t('ean_upc') }}"
+            autocomplete="off"
+        >
+
+        <button
+            type="button"
+            onclick="lookupProduct()"
+        >
+            {{ t('product_lookup') }}
+        </button>
+    </div>
+
+    <p id="lookup-status"></p>
+</div>
+
+
+<div class="card">
+
+    <form method="post" action="/barcode/speichern">
+
+        <input
+            type="hidden"
+            id="barcode-ean"
+            name="ean"
+            required
+        >
+
+        <h2>{{ t("product") }}</h2>
+
+        <label>
+            <input
+                type="radio"
+                name="modus"
+                value="neu"
+                checked
+                onchange="updateMode()"
+            >
+            {{ t('new_product') }}
+        </label>
+
+        <label>
+            <input
+                type="radio"
+                name="modus"
+                value="bestehend"
+                onchange="updateMode()"
+            >
+            {{ t('assign_existing') }}
+        </label>
+
+        <div id="new-product-fields" style="margin-top: 15px;">
+
+            <input
+                id="produkt-name"
+                name="name"
+                placeholder="{{ t('product_name') }}"
+            >
+
+            <input
+                id="produkt-marke"
+                name="marke"
+                placeholder="{{ t('brand_manufacturer') }}"
+            >
+
+            <input
+                id="api-menge"
+                name="verpackungsinfo"
+                placeholder="{{ t('packaging_info') }}"
+            >
+
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); align-items:end; gap:14px; width:100%;">
+
+                <div style="display:flex; flex-direction:column; gap:6px;">
+                    <label for="bestand">
+                        {{ t('current_stock') }}
+                    </label>
+                    <input
+                        id="bestand"
+                        name="bestand"
+                        type="number"
+                        min="0"
+                        value="0"
+                    >
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:6px;">
+                    <label for="mindestbestand">
+                        {{ t("minimum_stock") }}
+                    </label>
+                    <input
+                        id="mindestbestand"
+                        name="mindestbestand"
+                        type="number"
+                        min="0"
+                        value="0"
+                    >
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:6px;">
+                    <label for="sollbestand">
+                        {{ t("target_stock") }}
+                    </label>
+                    <input
+                        id="sollbestand"
+                        name="sollbestand"
+                        type="number"
+                        min="0"
+                        value="0"
+                    >
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:6px;">
+                    <label for="preis">
+                        {{ t("purchase_price_per_unit") }}
+                    </label>
+                    <input
+                        id="preis"
+                        name="preis"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="0.00"
+                    >
+                </div>
+
+            </div>
+
+        </div>
+
+        <div
+            id="existing-product-fields"
+            style="display: none; margin-top: 15px;"
+        >
+
+            <select
+                name="produkt_id"
+                style="
+                    padding: 10px;
+                    border-radius: 6px;
+                    min-width: 280px;
+                "
+            >
+                {% for p in produkte %}
+                    <option value="{{ p.id }}">
+                        {{ p.name }} ({{ p.bestand }})
+                    </option>
+                {% endfor %}
+            </select>
+
+        </div>
+
+        <hr style="margin: 20px 0; border-color: #374151;">
+
+        <h2>{{ t("barcode_action") }}</h2>
+
+        <select
+            name="aktion"
+            style="
+                padding: 10px;
+                border-radius: 6px;
+            "
+        >
+            <option value="entnehmen">
+                {{ t("remove") }}
+            </option>
+
+            <option value="einlagern">
+                {{ t("add_stock") }}
+            </option>
+        </select>
+
+        <input
+            name="menge"
+            type="number"
+            min="1"
+            value="1"
+            required
+            placeholder="{{ t('quantity_per_scan') }}"
+        >
+
+        <button type="submit">
+            {{ t("save_barcode") }}
+        </button>
+
+    </form>
+
+</div>
+
+
+<script>
+function t(key) {
+    const translations = {
+        enter_ean: "{{ t('enter_ean') }}",
+        searching: "{{ t('product_searching') }}",
+        found: "{{ t('product_found') }}",
+        not_found_manual: "{{ t('product_not_found_manual') }}",
+        product_search_error: "{{ t('product_search_error') }}"
+    };
+
+    return translations[key] || key;
+}
+
+async function lookupProduct() {
+    const eanInput = document.getElementById("lookup-ean");
+    const ean = eanInput.value.trim();
+    const status = document.getElementById("lookup-status");
+
+    if (!ean) {
+        status.textContent = t("enter_ean");
+        return;
+    }
+
+    status.textContent = t("searching");
+
+    try {
+        const response = await fetch(
+            "/api/produkt-suche/" + encodeURIComponent(ean)
+        );
+
+        if (eanInput.value.trim() !== ean) return;
+        if (!response.ok) throw new Error("Lookup unavailable");
+        const data = await response.json();
+        if (eanInput.value.trim() !== ean) return;
+
+        document.getElementById("barcode-ean").value = ean;
+
+        if (data.gefunden) {
+            document.getElementById("produkt-name").value =
+                data.name || "";
+
+            document.getElementById("produkt-marke").value =
+                data.marke || "";
+
+            document.getElementById("api-menge").value =
+                data.menge || "";
+
+            status.textContent =
+                t("found") + " " +
+                [data.marke, data.name, data.menge]
+                    .filter(Boolean)
+                    .join(" – ");
+        } else {
+            status.textContent =
+                t("not_found_manual");
+
+            document.getElementById("produkt-name").value = "";
+            document.getElementById("produkt-marke").value = "";
+            document.getElementById("api-menge").value = "";
+        }
+
+    } catch (error) {
+        if (eanInput.value.trim() !== ean) return;
+        status.textContent =
+            t("product_search_error");
+    }
+}
+
+document.getElementById("lookup-ean").addEventListener("input", (event) => {
+    document.getElementById("barcode-ean").value = event.target.value.trim();
+});
+
+function updateMode() {
+    const mode = document.querySelector(
+        'input[name="modus"]:checked'
+    ).value;
+
+    const newFields =
+        document.getElementById("new-product-fields");
+
+    const existingFields =
+        document.getElementById("existing-product-fields");
+
+    if (mode === "neu") {
+        newFields.style.display = "block";
+        existingFields.style.display = "none";
+    } else {
+        newFields.style.display = "none";
+        existingFields.style.display = "block";
+    }
+}
+</script>
+
+</body>
+</html>

@@ -14,6 +14,8 @@ TEMP = tempfile.TemporaryDirectory()
 os.environ.update(DATABASE_PATH=TEMP.name+'/app.db', SECRET_KEY='test-secret',
                   STORNO_PASSWORT='test-password', UPDATE_CHECKER_ENABLED='false')
 from app import app
+from csrf_support import CsrfClient
+app.test_client_class = CsrfClient
 from database import set_setting
 from utils.db import get_db
 import usage_reporting as usage
@@ -96,9 +98,9 @@ class UsageTests(unittest.TestCase):
     def test_ui_csrf_password_explicit_consent(self):
         page = self.client.get('/einstellungen/nutzung')
         self.assertEqual(page.status_code,200)
-        with self.client.session_transaction() as session: token=session['usage_csrf']
-        data={'csrf':token,'password':'test-password','action':'enable','consent':'yes'}
-        self.assertEqual(self.client.post('/einstellungen/nutzung',data={**data,'csrf':'wrong'}).status_code,400)
+        with self.client.session_transaction() as session: token=session['_csrf_token']
+        data={'csrf_token':token,'password':'test-password','action':'enable','consent':'yes'}
+        self.assertEqual(self.client.post('/einstellungen/nutzung',data={**data,'csrf_token':'wrong'}).status_code,400)
         self.assertEqual(self.client.post('/einstellungen/nutzung',data={**data,'password':'wrong'}).status_code,403)
         self.assertEqual(self.client.post('/einstellungen/nutzung',data={**data,'consent':''}).status_code,400)
         self.assertFalse(usage.enabled())
@@ -115,12 +117,12 @@ class UsageTests(unittest.TestCase):
     def test_unicode_admin_password_and_malformed_csrf(self):
         self.client.get('/einstellungen/nutzung')
         with self.client.session_transaction() as session:
-            token = session['usage_csrf']
-        data = {'csrf': token, 'password': 'päss🔑', 'action': 'enable', 'consent': 'yes'}
+            token = session['_csrf_token']
+        data = {'csrf_token': token, 'password': 'päss🔑', 'action': 'enable', 'consent': 'yes'}
         with patch.dict(os.environ, {'STORNO_PASSWORT': 'päss🔑'}):
             self.assertEqual(self.client.post('/einstellungen/nutzung', data=data).status_code, 302)
             self.assertEqual(self.client.post('/einstellungen/nutzung', data={**data, 'password': 'fälsch'}).status_code, 403)
-            self.assertEqual(self.client.post('/einstellungen/nutzung', data={**data, 'csrf': 'ungültig'}).status_code, 400)
+            self.assertEqual(self.client.post('/einstellungen/nutzung', data={**data, 'csrf_token': 'ungültig'}).status_code, 400)
 
     def test_unicode_credentials_in_existing_admin_flows(self):
         from utils.auth import rfid_enrollment_status, start_rfid_enrollment

@@ -34,3 +34,17 @@ assert normalize_language("es-MX") == "es"
 assert normalize_language("ar-SA") == "ar"
 assert normalize_language("unknown") == "de"
 print("All translation language tests passed.")
+
+# Repeated lookups reuse parsing; editing an override invalidates its cache.
+import tempfile
+from translation import load_language_file, _load_language_file
+with tempfile.TemporaryDirectory() as directory:
+    source = Path(directory) / 'custom.lang'
+    source.write_text('hello=first\n', encoding='utf-8')
+    first = load_language_file(source)
+    hits = _load_language_file.cache_info().hits
+    first['hello'] = 'caller mutation'
+    assert load_language_file(source)['hello'] == 'first'
+    assert _load_language_file.cache_info().hits == hits + 1
+    source.write_text('hello=updated value\n', encoding='utf-8')
+    assert load_language_file(source)['hello'] == 'updated value'

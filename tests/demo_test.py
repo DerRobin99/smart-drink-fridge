@@ -12,10 +12,10 @@ from utils.db import get_db
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=demo.app.test_client()
     def test_allowed_pages_and_banner(self):
-        for path in ['/','/produkt/1','/statistik','/einstellungen','/einstellungen/inventur','/health']:
+        for path in ['/','/produkt/1','/statistik','/einstellungen','/einstellungen/inventur','/health','/static/app.css']:
             r=self.client.get(path)
             self.assertEqual(r.status_code,200,path)
-            if path!='/health':self.assertIn(b'Public demo',r.data)
+            if path not in ('/health','/static/app.css'):self.assertIn(b'Public demo',r.data)
         self.assertIn("frame-ancestors 'none'",r.headers['Content-Security-Policy'])
     def test_admin_and_api_denied(self):
         for path in ['/setup','/einstellungen/system','/einstellungen/nutzung','/api/mobile/v1/dashboard','/api/scanner-diagnostics','/settings/backup/download/demo.db','/produkt/1/bearbeiten','/service-worker.js','/api/produkt-suche/123']:
@@ -24,9 +24,9 @@ class DemoTests(unittest.TestCase):
     def test_csrf_and_demo_booking(self):
         self.assertEqual(self.client.post('/bestand/1/minus').status_code,400)
         r=self.client.get('/produkt/1')
-        with self.client.session_transaction() as s:token=s['demo_csrf']
+        with self.client.session_transaction() as s:token=s['_csrf_token']
         self.assertIn(token.encode(),r.data)
-        self.assertEqual(self.client.post('/bestand/1/minus',data={'demo_csrf':token}).status_code,302)
+        self.assertEqual(self.client.post('/bestand/1/minus',data={'csrf_token':token}).status_code,302)
     def test_sample_data_and_upload_limit(self):
         with get_db() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM produkte').fetchone()[0],6)

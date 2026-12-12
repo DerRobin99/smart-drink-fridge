@@ -7,12 +7,37 @@ import secrets
 import socket
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
+from threading import local
 
 import requests
 from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
 
 _discovered_url = None
+
+_http = local()
+
+
+def _http_session():
+    """Share connections within one worker thread, including after process forks."""
+    pid = os.getpid()
+    session = getattr(_http, "session", None)
+    if session is None or _http.pid != pid:
+        if session is not None:
+            session.close()
+        _http.session = session = requests.Session()
+        _http.pid = pid
+    return session
+
+
+def _request(method, url, **kwargs):
+    session = _http_session()
+    try:
+        return session.request(method, url, **kwargs)
+    finally:
+        # Keep calls independent: scanner authentication uses explicit headers, not cookies.
+        session.cookies.clear()
 
 
 def credentials_path():
@@ -22,7 +47,8 @@ def credentials_path():
 
 def _credentials():
     try:
-        return json.loads(credentials_path().read_text(encoding="utf-8"))
+        values = json.loads(credentials_path().read_text(encoding="utf-8"))
+        return values if isinstance(values, dict) else {}
     except (OSError, ValueError, TypeError):
         return {}
 
@@ -31,7 +57,10 @@ def _save_credentials(values):
     path = credentials_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(values), encoding="utf-8")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        json.dump(values, handle)
     temporary.replace(path)
 
 
@@ -110,18 +139,20 @@ def _pair(url):
     values.update({"server_url": url, "pairing_secret": secret})
     _save_credentials(values)
     try:
-        requests.post(
+        _request(
+            "POST",
             f"{url}/api/scanner/v1/pair",
             json={"scanner_id": scanner_id, "name": name, "pairing_secret": secret},
             timeout=5,
         ).raise_for_status()
-        response = requests.post(
+        response = _request(
+            "POST",
             f"{url}/api/scanner/v1/pair/status",
             json={"scanner_id": scanner_id, "pairing_secret": secret},
             timeout=5,
         )
         response.raise_for_status()
-        result = response.json()
+        result = _response_object(response)
         if result.get("status") == "approved" and result.get("token"):
             values["token"] = result["token"]
             values.pop("pairing_secret", None)
@@ -149,16 +180,41 @@ def _event(ean):
 def _send(event):
     if not ensure_pairing():
         raise requests.ConnectionError("scanner pairing pending")
-    response = requests.post(
+    response = _request(
+        "POST",
         f"{server_url()}/api/scanner/v1/book",
         json=event,
         headers={"Authorization": f"Bearer {scanner_token()}"},
         timeout=5,
     )
     if response.status_code == 422:
-        return response.json()
+        return _response_object(response)
     response.raise_for_status()
-    return response.json()
+    return _response_object(response)
+
+
+def _response_object(response):
+    """Treat malformed server responses as retryable transport failures."""
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise requests.RequestException("Invalid server JSON") from exc
+    if not isinstance(result, dict):
+        raise requests.RequestException("Expected a JSON object")
+    return result
+
+
+@contextmanager
+def _queue_lock():
+    # Separate file: the queue itself is replaced atomically or deleted.
+    path = queue_path().with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def _authorized_headers():
@@ -175,7 +231,8 @@ def publish_diagnostics(status, image_path=None):
         if image_path and Path(image_path).is_file():
             image = Path(image_path).open("rb")
             files = {"frame": ("frame.jpg", image, "image/jpeg")}
-        response = requests.post(
+        response = _request(
+            "POST",
             f"{server_url()}/api/scanner/v1/diagnostics",
             data={"status": json.dumps(status, ensure_ascii=False)},
             files=files,
@@ -183,45 +240,49 @@ def publish_diagnostics(status, image_path=None):
             timeout=8,
         )
         response.raise_for_status()
-        return response.json()
+        return _response_object(response)
     finally:
         if image is not None:
             image.close()
 
 
 def poll_command():
-    response = requests.get(
+    response = _request(
+        "GET",
         f"{server_url()}/api/scanner/v1/commands",
         headers=_authorized_headers(),
         timeout=5,
     )
     response.raise_for_status()
-    return response.json().get("command")
+    return _response_object(response).get("command")
 
 
 def remote_activate_uid(uid):
-    response = requests.post(
+    response = _request(
+        "POST",
         f"{server_url()}/api/scanner/v1/nfc",
         json={"uid": str(uid)},
         headers=_authorized_headers(),
         timeout=5,
     )
     response.raise_for_status()
-    return response.json()
+    return _response_object(response)
 
 
 def remote_display_state():
-    response = requests.get(
+    response = _request(
+        "GET",
         f"{server_url()}/api/scanner/v1/display",
         headers=_authorized_headers(),
         timeout=5,
     )
     response.raise_for_status()
-    return response.json()
+    return _response_object(response)
 
 
 def remote_display_login(user_id, pin, duration_seconds=120):
-    response = requests.post(
+    response = _request(
+        "POST",
         f"{server_url()}/api/scanner/v1/display/login",
         json={"user_id": int(user_id), "pin": str(pin), "duration_seconds": int(duration_seconds)},
         headers=_authorized_headers(),
@@ -230,7 +291,7 @@ def remote_display_login(user_id, pin, duration_seconds=120):
     if response.status_code == 401:
         return False
     response.raise_for_status()
-    return bool(response.json().get("ok"))
+    return bool(_response_object(response).get("ok"))
 
 
 def _read_queue():
@@ -280,22 +341,23 @@ def _write_queue(events):
 
 
 def flush_queue(limit=2):
-    events = _read_queue()
-    delivered = []
-    for event in events[:limit]:
-        try:
-            details = _send({**event, "offline": True})
-        except requests.RequestException:
-            break
-        if not details.get("ok"):
-            # Keep unresolved events locally for review, separately from retries.
-            path = queue_path().with_suffix(".review.jsonl")
-            with path.open("a", encoding="utf-8") as review:
-                review.write(json.dumps({"event": event, "result": details}) + "\n")
-        delivered.append(details)
-    if delivered:
-        _write_queue(events[len(delivered):])
-    return delivered
+    with _queue_lock():
+        events = _read_queue()
+        delivered = []
+        for event in events[:limit]:
+            try:
+                details = _send({**event, "offline": True})
+            except requests.RequestException:
+                break
+            if not details.get("ok"):
+                # Keep unresolved events locally for review, separately from retries.
+                path = queue_path().with_suffix(".review.jsonl")
+                with path.open("a", encoding="utf-8") as review:
+                    review.write(json.dumps({"event": event, "result": details}) + "\n")
+            delivered.append(details)
+        if delivered:
+            _write_queue(events[len(delivered):])
+        return delivered
 
 
 def remote_book_barcode(ean, expected_session=None):
@@ -305,8 +367,9 @@ def remote_book_barcode(ean, expected_session=None):
     try:
         details = _send(event)
     except requests.RequestException:
-        events = _read_queue()
-        events.append(event)
-        _write_queue(events)
+        with _queue_lock():
+            events = _read_queue()
+            events.append(event)
+            _write_queue(events)
         return {"ok": False, "queued": True, "error": "server_unreachable"}
     return details

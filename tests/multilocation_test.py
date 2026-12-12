@@ -20,6 +20,8 @@ os.environ["SCANNER_DATA_DIR"] = scanner_directory.name
 
 try:
     from app import app
+    from csrf_support import CsrfClient
+    app.test_client_class = CsrfClient
     app.config.update(TESTING=True)
 
     conn = sqlite3.connect(database_file.name)
@@ -80,6 +82,16 @@ try:
         "/einstellungen/scanner/99999/bearbeiten",
         data={"name": "Missing", "location_id": garage_id, "active": "1"},
     ).status_code == 404
+    for invalid_quantity in ('0', '-1', '1000001', 'invalid', ''):
+        assert client.post('/einstellungen/standorte/umlagern', data={
+            'product_id': product_id, 'from_location_id': location_id,
+            'to_location_id': garage_id, 'quantity': invalid_quantity,
+        }).status_code == 400
+    with sqlite3.connect(database_file.name) as check:
+        assert check.execute('SELECT bestand FROM standort_bestaende WHERE produkt_id=? AND standort_id=?',
+                             (product_id, location_id)).fetchone()[0] == 3
+        assert check.execute('SELECT COUNT(*) FROM bestands_umlagerungen').fetchone()[0] == 0
+
     # A LAN scanner may discover the server, but remains blocked until approved.
     pairing_secret = "pairing-secret-with-at-least-thirty-two-characters"
     pairing_data = {
@@ -99,6 +111,8 @@ try:
         "/api/scanner/v1/config",
         headers={"Authorization": f"Bearer {approved['token']}"},
     ).get_json()["location"] == "Garage"
+    mixed_case = client.post("/api/scanner/v1/pair/status", json={**pairing_data, "scanner_id": "CELLAR-NETWORK"}).get_json()
+    assert mixed_case["token"] == approved["token"]
     conflicting = dict(pairing_data, pairing_secret="different-secret-with-at-least-thirty-two-characters")
     assert client.post("/api/scanner/v1/pair", json=conflicting).status_code == 409
     assert client.post("/einstellungen/standorte/config", data={"default_location_id": garage_id, "shopping_list_scope": "bad"}).status_code == 400
@@ -189,6 +203,18 @@ try:
         json={"user_id": 101, "pin": "1234", "duration_seconds": 120}, headers=headers,
     ).status_code == 200
 
+    # A display must not expose another scanner's latest booking or location stock.
+    with sqlite3.connect(database_file.name) as history:
+        history.execute("INSERT INTO buchungen(ean,produkt,aktion,quelle,scanner_id,standort_id) VALUES('private','Elsewhere','Entnommen','scanner-api','garage-1',?)", (garage_id,))
+    display_data = client.get("/api/scanner/v1/display", headers=headers).get_json()
+    assert display_data["booking"]["produkt"] == "Cola"
+    assert display_data["inventory"]["units"] == 2
+    with sqlite3.connect(database_file.name) as history:
+        history.execute("UPDATE standorte SET aktiv=0 WHERE id=?", (location_id,))
+    assert client.get("/api/scanner/v1/config", headers=headers).status_code == 401
+    with sqlite3.connect(database_file.name) as history:
+        history.execute("UPDATE standorte SET aktiv=1 WHERE id=?", (location_id,))
+
     # Scanner diagnostics page, lookup, status and sound command channel.
     pending = client.post(
         "/api/scanner/v1/book",
@@ -213,7 +239,7 @@ try:
     def offline(*args, **kwargs):
         raise scanner_client.requests.RequestException("offline")
 
-    scanner_client.requests.post = offline
+    scanner_client._request = offline
     queued = scanner_client.remote_book_barcode("998877")
     assert queued["queued"] and scanner_client.queue_path().is_file()
 
@@ -226,7 +252,7 @@ try:
         def json(self):
             return {"ok": True}
 
-    scanner_client.requests.post = lambda *args, **kwargs: Response()
+    scanner_client._request = lambda *args, **kwargs: Response()
     assert scanner_client.flush_queue() == [{"ok": True}]
     assert not scanner_client.queue_path().exists()
     assert scanner_client.remote_book_barcode("112233")["ok"]

@@ -56,5 +56,14 @@ except ValueError:
 
 conn.execute("DELETE FROM einstellungen")
 assert inventory.initialize_product_location(conn, 2) == 1
+conn.execute("UPDATE standorte SET aktiv=0 WHERE id=1")
+assert inventory.resolve_location(conn, scanner_id="")["location_id"] == 2
+assert inventory.initialize_product_location(conn, 3) == 2
+conn.execute("UPDATE standorte SET aktiv=0")
+try:
+    inventory.resolve_location(conn, scanner_id="")
+    raise AssertionError("Inactive default accepted")
+except ValueError:
+    pass
 conn.close()
 print("All location inventory coverage tests passed.")

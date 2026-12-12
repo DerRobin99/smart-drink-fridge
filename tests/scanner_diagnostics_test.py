@@ -45,6 +45,22 @@ with tempfile.TemporaryDirectory() as directory:
     assert scanner_diagnostics.consume_remote_command("kitchen-1")["pattern"] == "success"
     assert scanner_diagnostics.consume_remote_command("kitchen-1") is None
 
+    # Syntactically valid JSON can still have an unusable shape.
+    for malformed in ('[]', 'null', 'true', '"text"', '{broken'):
+        scanner_diagnostics.status_path().write_text(malformed)
+        assert scanner_diagnostics.read_status()['running'] is False
+        assert scanner_diagnostics.write_status(running=True)['running'] is True
+        invalid.write_text(malformed)
+        assert scanner_diagnostics.discover_local_scanners(now=heartbeat['updated_at']) == discovered
+        remote_status = scanner_diagnostics.remote_diagnostics_dir('kitchen-1') / 'status.json'
+        remote_status.write_text(malformed)
+        assert scanner_diagnostics.read_remote_diagnostics('kitchen-1') is None
+        scanner_diagnostics.command_path().write_text(malformed)
+        assert scanner_diagnostics.consume_command() is None
+        remote_command = remote_status.with_name('command.json')
+        remote_command.write_text(malformed)
+        assert scanner_diagnostics.consume_remote_command('kitchen-1') is None
+
     try:
         scanner_diagnostics.queue_sound_test("invalid", 50)
     except ValueError:

@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from database import DB, get_setting, set_setting
+from database import DB, get_setting, get_settings, set_setting
 
 
 ALLOWED_BACKUP_ROOTS = (
@@ -225,9 +225,9 @@ def cleanup_backups(
     return sorted(deleted)
 
 
-def _setting_int(key: str, default: int, minimum: int, maximum: int) -> int:
+def _bounded_int(raw_value: str, default: int, minimum: int, maximum: int) -> int:
     try:
-        value = int(get_setting(key, str(default)))
+        value = int(raw_value)
     except (TypeError, ValueError):
         value = default
     return min(maximum, max(minimum, value))
@@ -255,16 +255,24 @@ def _parse_datetime(value: str | None) -> datetime | None:
 def backup_schedule(now: datetime | None = None) -> dict:
     """Return normalized automatic-backup settings and next execution."""
     now = now or datetime.now()
-    enabled = str(get_setting("backup_enabled", "1")).lower() in {
-        "1", "true", "yes", "on"
-    }
-    frequency = get_setting("backup_frequency", "daily")
+    settings = get_settings({
+        "backup_enabled": "1",
+        "backup_frequency": "daily",
+        "backup_time": "03:00",
+        "backup_weekday": "0",
+        "backup_max_backups": "30",
+        "backup_max_age_days": "90",
+        "last_backup": "",
+        "last_backup_status": "",
+        "last_backup_error": "",
+    })
+    enabled = settings["backup_enabled"].lower() in {"1", "true", "yes", "on"}
+    frequency = settings["backup_frequency"]
     if frequency not in BACKUP_FREQUENCIES:
         frequency = "daily"
-    backup_time = get_setting("backup_time", "03:00")
-    hour, minute = _parse_time(backup_time)
-    weekday = _setting_int("backup_weekday", 0, 0, 6)
-    last_backup = _parse_datetime(get_setting("last_backup", ""))
+    hour, minute = _parse_time(settings["backup_time"])
+    weekday = _bounded_int(settings["backup_weekday"], 0, 0, 6)
+    last_backup = _parse_datetime(settings["last_backup"])
 
     if frequency in {"6h", "12h"}:
         next_backup = (
@@ -282,8 +290,6 @@ def backup_schedule(now: datetime | None = None) -> dict:
         next_backup = scheduled_today
         if last_backup and last_backup >= scheduled_today:
             next_backup += timedelta(days=1)
-        elif now < scheduled_today:
-            next_backup = scheduled_today
     else:
         days_ahead = (weekday - now.weekday()) % 7
         scheduled = (now + timedelta(days=days_ahead)).replace(
@@ -304,11 +310,11 @@ def backup_schedule(now: datetime | None = None) -> dict:
         "frequency": frequency,
         "time": f"{hour:02d}:{minute:02d}",
         "weekday": weekday,
-        "max_backups": _setting_int("backup_max_backups", 30, 1, 365),
-        "max_age_days": _setting_int("backup_max_age_days", 90, 0, 3650),
+        "max_backups": _bounded_int(settings["backup_max_backups"], 30, 1, 365),
+        "max_age_days": _bounded_int(settings["backup_max_age_days"], 90, 0, 3650),
         "last_backup": last_backup,
-        "last_status": get_setting("last_backup_status", ""),
-        "last_error": get_setting("last_backup_error", ""),
+        "last_status": settings["last_backup_status"],
+        "last_error": settings["last_backup_error"],
         "next_backup": next_backup if enabled else None,
         "due": enabled and next_backup <= now,
     }

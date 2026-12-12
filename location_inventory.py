@@ -29,13 +29,15 @@ def resolve_location(conn, scanner_id=None, location_id=None):
     ).fetchone()
     default_id = row[0] if row else 1
     location = conn.execute(
-        "SELECT id AS location_id, name AS location_name FROM standorte WHERE id=?",
+        "SELECT id AS location_id, name AS location_name FROM standorte WHERE id=? AND aktiv=1",
         (default_id,),
     ).fetchone()
     if not location:
         location = conn.execute(
             "SELECT id AS location_id, name AS location_name FROM standorte WHERE aktiv=1 ORDER BY id LIMIT 1"
         ).fetchone()
+    if location is None:
+        raise ValueError("no active location")
     return {"scanner_id": scanner_id or None, "scanner_name": None, **dict(location)}
 
 
@@ -96,12 +98,46 @@ def adjust_location_stock(
 
 
 def initialize_product_location(conn, product_id, stock=0, minimum=0, target=0):
-    row = conn.execute(
-        "SELECT CAST(wert AS INTEGER) FROM einstellungen WHERE schluessel='default_location_id'"
-    ).fetchone()
-    location_id = row[0] if row else 1
+    location_id = resolve_location(conn, scanner_id="")["location_id"]
     conn.execute(
         "INSERT OR REPLACE INTO standort_bestaende (produkt_id, standort_id, bestand, mindestbestand, sollbestand) VALUES (?, ?, ?, ?, ?)",
         (product_id, location_id, stock, minimum, target),
     )
     return location_id
+
+
+def record_initial_stock(conn, product_id, location_id, ean, source):
+    """Keep the original product and location even if the barcode later changes."""
+    conn.execute(
+        """
+        INSERT INTO buchungen (
+            ean, produkt, aktion, zeitpunkt, menge, bestand_vorher, bestand_nachher,
+            quelle, einzelpreis_cent, waehrung, produkt_id, standort_id, standort_name
+        )
+        SELECT ?, p.name, 'Anfangsbestand', datetime('now', 'localtime'), p.bestand, 0,
+               p.bestand, ?, p.preis_cent, p.waehrung, p.id, s.id, s.name
+        FROM produkte p
+        JOIN standorte s ON s.id = ?
+        WHERE p.id = ? AND p.bestand > 0
+        """,
+        (ean, source, location_id, product_id),
+    )
+
+
+def record_inventory_correction(conn, product_id, location_id, before, after, user_id, user_name):
+    if before == after:
+        return
+    conn.execute(
+        """
+        INSERT INTO buchungen (
+            ean, produkt, aktion, zeitpunkt, menge, bestand_vorher, bestand_nachher,
+            quelle, einzelpreis_cent, waehrung, benutzer_id, benutzer_name, produkt_id, standort_id, standort_name
+        )
+        SELECT ?, p.name, 'Bestandskorrektur', datetime('now', 'localtime'), ?, ?, ?,
+               'inventory-correction', p.preis_cent, p.waehrung, ?, ?, p.id, s.id, s.name
+        FROM produkte p
+        JOIN standorte s ON s.id = ?
+        WHERE p.id = ?
+        """,
+        (f"produkt:{product_id}", after - before, before, after, user_id, user_name, location_id, product_id),
+    )

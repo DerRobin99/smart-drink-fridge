@@ -1,5 +1,3 @@
-from datetime import datetime
-
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, request
 from werkzeug.security import generate_password_hash
 
@@ -12,7 +10,7 @@ from utils.money import CURRENCY_CHOICES, normalize_currency, parse_optional_pri
 from utils.notifications import save_pushover_credentials
 from utils.render import HTML_START, get_language, render_page
 from utils.system_status import get_system_status
-from location_inventory import initialize_product_location
+from location_inventory import initialize_product_location, record_initial_stock
 
 
 setup_bp = Blueprint("setup", __name__)
@@ -104,14 +102,14 @@ def setup():
           </section>
           <section class="card"><h2>5. {{ t("setup_first_product") }}</h2><p>{{ t("setup_optional") }}</p>
             <div class="form-grid"><input name="product_ean" placeholder="EAN / UPC"><input name="product_name" placeholder="{{ t('product') }}">
-            <input name="product_stock" type="number" min="0" value="0"><input name="product_price" inputmode="decimal" placeholder="0.00"></div>
+            <input name="product_stock" type="number" min="0" max="1000000" value="0"><input name="product_price" inputmode="decimal" placeholder="0.00"></div>
           </section>
           <section class="card"><h2>6. {{ t("setup_finish") }}</h2><p>{{ t("setup_finish_desc") }}</p>
             <button class="plus" type="submit">{{ t("complete_setup") }}</button></section>
         </form>
         <script>document.querySelectorAll('.setup-test').forEach(button => button.addEventListener('click', async () => {
           const result = document.getElementById('setup-test-result'); result.textContent = '{{ t("testing") }}';
-          const response = await fetch('/setup/test/' + button.dataset.test, {method:'POST'});
+          const response = await fetch('/setup/test/' + button.dataset.test, {method:'POST', headers:{'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content}});
           const data = await response.json(); result.textContent = data.message; result.style.color = data.ok ? '#22c55e' : '#fb7185';
         }));</script></body></html>
         """,
@@ -141,13 +139,32 @@ def complete_setup():
     if setup_complete():
         return redirect("/")
     language = normalize_language(request.form.get("language"))
-    currency = normalize_currency(request.form.get("currency"), "EUR")
     name = request.form.get("admin_name", "").strip()
     login = request.form.get("admin_login", "").strip()
     password = request.form.get("admin_password", "")
     if not name or not login or len(password) < 4:
-        flash(_t("invalid_account_data"), "error")
+        flash(translate("invalid_account_data", language), "error")
         return redirect("/setup")
+
+    ean = request.form.get("product_ean", "").strip()
+    product_name = request.form.get("product_name", "").strip()
+    raw_price = request.form.get("product_price", "").strip()
+    try:
+        currency = normalize_currency(request.form.get("currency"), "EUR")
+        stock = int(request.form.get("product_stock", "").strip() or "0")
+        price = parse_optional_price_cents(raw_price) or 0
+    except ValueError:
+        flash(translate("settings_invalid", language), "error")
+        return redirect("/setup")
+
+    add_product = bool(ean or product_name or stock or raw_price)
+    if add_product:
+        if not product_name:
+            flash(translate("error_product_name_required", language), "error")
+            return redirect("/setup")
+        if not ean or not 0 <= stock <= 1_000_000:
+            flash(translate("error_invalid_barcode_or_quantity", language), "error")
+            return redirect("/setup")
 
     conn = get_db()
     try:
@@ -165,22 +182,15 @@ def complete_setup():
                 conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('ha_url', ?)", (ha_url,))
                 conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('ha_token', ?)", (ha_token,))
                 conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('ha_einkaufsliste_aktiv', '1')")
-            ean = request.form.get("product_ean", "").strip()
-            product_name = request.form.get("product_name", "").strip()
-            if ean and product_name:
-                stock = max(0, int(request.form.get("product_stock", "0")))
-                price = parse_optional_price_cents(request.form.get("product_price")) or 0
+            if add_product:
                 product = conn.execute(
                     "INSERT INTO produkte (name, bestand, preis_cent, waehrung) VALUES (?, ?, ?, ?)",
                     (product_name, stock, price, currency),
                 )
-                initialize_product_location(conn, product.lastrowid, stock)
+                location_id = initialize_product_location(conn, product.lastrowid, stock)
                 conn.execute("INSERT INTO produkt_barcodes (ean, produkt_id) VALUES (?, ?)", (ean, product.lastrowid))
                 if stock:
-                    conn.execute(
-                        "INSERT INTO buchungen (ean, produkt, aktion, zeitpunkt, menge, bestand_vorher, bestand_nachher, quelle, einzelpreis_cent, waehrung) VALUES (?, ?, 'Anfangsbestand', ?, ?, 0, ?, 'setup', ?, ?)",
-                        (ean, product_name, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), stock, stock, price, currency),
-                    )
+                    record_initial_stock(conn, product.lastrowid, location_id, ean, "setup")
             conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('setup_completed', '1')")
             user = conn.execute("SELECT * FROM benutzer WHERE id = ?", (cursor.lastrowid,)).fetchone()
     except (ValueError, TypeError):

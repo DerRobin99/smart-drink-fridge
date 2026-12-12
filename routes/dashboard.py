@@ -1,9 +1,10 @@
 from flask import Blueprint, redirect, request
 
-from database import get_setting
+from database import get_settings
+from location_inventory import resolve_location
 from utils.auth import accounts_enabled
 from utils.db import get_db
-from utils.render import INDEX_HTML, render_page
+from utils.render import render_page
 
 
 dashboard_bp = Blueprint("dashboard", __name__)
@@ -12,25 +13,33 @@ dashboard_bp = Blueprint("dashboard", __name__)
 @dashboard_bp.route("/")
 @dashboard_bp.route("/dashboard")
 def index():
+    settings = get_settings({
+        "benutzerkonten_aktiv": "0",
+        "checkout_mode_enabled": "0",
+        "show_empty_products": "1",
+    })
     if (
-        accounts_enabled()
-        and get_setting("checkout_mode_enabled", "0").lower()
-        in {"1", "true", "yes", "on"}
-        and request.path == "/"
+        request.path == "/"
+        and accounts_enabled(settings["benutzerkonten_aktiv"])
+        and settings["checkout_mode_enabled"].lower() in {"1", "true", "yes", "on"}
     ):
         return redirect("/checkout")
     conn = get_db()
+    show_empty = settings["show_empty_products"].lower() in {"1", "true", "yes", "on"}
 
-    show_empty = get_setting(
-        "show_empty_products",
-        "1",
-    ).lower() in ("1", "true", "yes", "on")
+    try:
+        booking_location = resolve_location(conn, scanner_id="")
+    except ValueError:
+        booking_location = None
+    location_id = booking_location["location_id"] if booking_location else None
 
     sql = """
         SELECT
             p.*,
+            COALESCE(s.bestand, 0) AS booking_stock,
             COUNT(pb.ean) AS barcode_count
         FROM produkte p
+        LEFT JOIN standort_bestaende s ON s.produkt_id = p.id AND s.standort_id = ?
         LEFT JOIN produkt_barcodes pb
             ON pb.produkt_id = p.id
     """
@@ -43,7 +52,7 @@ def index():
         ORDER BY p.name
     """
 
-    produkte = conn.execute(sql).fetchall()
+    produkte = conn.execute(sql, (location_id,)).fetchall()
 
     summary_row = conn.execute(
         """
@@ -82,10 +91,12 @@ def index():
         """
         SELECT
             b.*,
-            pb.produkt_id
+            p.id AS linked_product_id
         FROM buchungen b
         LEFT JOIN produkt_barcodes pb
-            ON pb.ean = b.ean
+            ON b.produkt_id IS NULL AND pb.ean = b.ean
+        LEFT JOIN produkte p
+            ON p.id = COALESCE(b.produkt_id, pb.produkt_id)
         ORDER BY b.id DESC
         LIMIT 30
         """
@@ -94,9 +105,9 @@ def index():
     conn.close()
 
     return render_page(
-
-        INDEX_HTML,
+        template_name="pages/dashboard.html",
         produkte=produkte,
         buchungen=buchungen,
         summary=summary,
+        booking_location=booking_location,
     )

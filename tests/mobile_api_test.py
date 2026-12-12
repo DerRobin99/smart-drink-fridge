@@ -26,6 +26,8 @@ def expect(response, status):
 
 try:
     from app import app
+    from csrf_support import CsrfClient
+    app.test_client_class = CsrfClient
 
     app.config.update(TESTING=True)
     client = app.test_client()
@@ -112,6 +114,13 @@ try:
     )
     expect(shopping, 200)
     item_id = shopping.get_json()["items"][0]["id"]
+    shopping_path = "/api/mobile/v1/shopping-list"
+    for payload in ({"title": None}, {"title": 1}, {"title": "Water", "quantity": 1.5}):
+        expect(client.post(shopping_path, headers=headers, json=payload), 400)
+    for payload in ({}, {"completed": "false"}, {"completed": None}):
+        expect(client.patch(f"{shopping_path}/{item_id}", headers=headers, json=payload), 400)
+    items = client.get(shopping_path, headers=headers).get_json()["items"]
+    assert [(item["id"], item["menge"], item["erledigt"]) for item in items] == [(item_id, 3, 0)]
     expect(client.patch(f"/api/mobile/v1/shopping-list/{item_id}", headers=headers, json={"completed": True}), 200)
     expect(client.delete(f"/api/mobile/v1/shopping-list/{item_id}", headers=headers), 200)
     expect(client.post("/api/mobile/v1/push-device", headers=headers, json={

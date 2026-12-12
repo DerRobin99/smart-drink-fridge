@@ -1,0 +1,524 @@
+{% include "fragments/page_start.html" %}
+{% for message in get_flashed_messages(category_filter=['inventory_error']) %}
+<p class="card" role="alert">{{ message }}</p>
+{% endfor %}
+
+<a class="zurueck" href="/dashboard">{{ t('back_to_fridge') }}</a>
+
+{% set logo = brand_logo(produkt.marke) %}
+<h1>
+    {% if logo %}
+        <img src="{{ logo }}" alt="" style="height:48px;max-width:120px;object-fit:contain;vertical-align:middle;margin-right:10px;" onerror="this.style.display='none'">
+    {% endif %}
+    {% if produkt.marke %}{{ produkt.marke }} · {% endif %}{{ produkt.name }}{% if produkt.verpackungsinfo %} · {{ produkt.verpackungsinfo }}{% endif %}
+</h1>
+
+<div class="stats">
+
+    <div class="stat">
+        <div>{{ t('current_stock') }}</div>
+        <div class="stat-zahl">{{ produkt.bestand }}</div>
+    </div>
+
+    <div class="stat">
+        <div>{{ t("consumption_7_days") }}</div>
+        <div class="stat-zahl">{{ stats.tage7 }}</div>
+    </div>
+
+    <div class="stat">
+        <div>{{ t("consumption_30_days") }}</div>
+        <div class="stat-zahl">{{ stats.tage30 }}</div>
+    </div>
+
+    <div class="stat">
+        <div>{{ t("consumption_3_months") }}</div>
+        <div class="stat-zahl">{{ stats.monate3 }}</div>
+    </div>
+
+    <div class="stat">
+        <div>{{ t("consumption_total") }}</div>
+        <div class="stat-zahl">{{ stats.gesamt }}</div>
+    </div>
+
+    <div class="stat">
+        <div>{{ t("average_unit_price") }}</div>
+        <div class="stat-zahl" style="font-size:24px;">
+            {{ format_money(produkt.preis_cent, produkt.waehrung) }}
+        </div>
+    </div>
+
+</div>
+
+<div class="card">
+    <h2>{{ t("edit_product") }}</h2>
+
+    <form
+        method="post"
+        action="/produkt/{{ produkt.id }}/bearbeiten"
+    >
+        <div style="
+            display:grid;
+            grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
+            gap:14px;
+            width:100%;
+            margin-bottom:14px;
+        ">
+            <label style="display:flex;flex-direction:column;gap:6px;">
+                <span>{{ t('product_name') }}</span>
+                <input
+                    name="name"
+                    value="{{ produkt.name }}"
+                    required
+                >
+            </label>
+
+            <label style="display:flex;flex-direction:column;gap:6px;">
+                <span>{{ t('brand_manufacturer') }}</span>
+                <input
+                    name="marke"
+                    value="{{ produkt.marke }}"
+                >
+            </label>
+
+            <label style="display:flex;flex-direction:column;gap:6px;">
+                <span>{{ t('packaging_info') }}</span>
+                <input
+                    name="verpackungsinfo"
+                    value="{{ produkt.verpackungsinfo }}"
+                >
+            </label>
+
+            <label style="display:flex;flex-direction:column;gap:6px;">
+                <span>{{ t("minimum_stock") }}</span>
+                <input
+                    name="mindestbestand"
+                    type="number"
+                    min="0"
+                    value="{{ produkt.mindestbestand or 0 }}"
+                >
+            </label>
+
+            <label style="display:flex;flex-direction:column;gap:6px;">
+                <span>{{ t("target_stock") }}</span>
+                <input
+                    name="sollbestand"
+                    type="number"
+                    min="0"
+                    value="{{ produkt.sollbestand or 0 }}"
+                >
+            </label>
+        </div>
+
+        <button type="submit">
+            {{ t("save_changes") }}
+        </button>
+    </form>
+</div>
+
+
+<div class="card">
+    <h2>{{ t("change_stock") }}</h2>
+    {% if correction_locations and (not accounts_enabled or (current_user and current_user.rolle == "admin")) %}
+    <details>
+        <summary>{{ t("stock_correction") }}</summary>
+        <p>{{ t("stock_correction_hint") }}</p>
+        <form method="post" action="/bestand/{{ produkt.id }}/korrigieren">
+            <label>{{ t("location") }}
+                <select name="location_id" required>
+                    {% for location in correction_locations %}
+                    <option value="{{ location.id }}">{{ location.name }} ({{ location.stock }} {{ t("in_stock") }})</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>{{ t("counted_stock") }}
+                <input name="count" type="number" inputmode="numeric" min="0" max="1000000" required>
+            </label>
+            <button type="submit">{{ t("save_changes") }}</button>
+        </form>
+    </details>
+    {% endif %}
+
+    <div class="aktionen">
+
+        <form
+            method="post"
+            action="/bestand/{{ produkt.id }}/minus"
+        >
+            <input type="hidden" name="next" value="/produkt/{{ produkt.id }}">
+            <button class="minus" type="submit">
+                −1 {{ t("remove") }}
+            </button>
+        </form>
+
+        <form
+            method="post"
+            action="/bestand/{{ produkt.id }}/plus"
+        >
+            <input type="hidden" name="next" value="/produkt/{{ produkt.id }}">
+            <button class="plus" type="submit">
+                +1 {{ t("add_stock") }}
+            </button>
+        </form>
+
+    </div>
+
+    <hr style="margin: 20px 0; border-color: #374151;">
+
+    <h3>{{ t("store_multiple") }}</h3>
+
+    <form
+        method="post"
+        action="/bestand/{{ produkt.id }}/einlagern"
+    >
+        <input
+            type="number"
+            name="menge"
+            min="1"
+            value="1"
+            required
+        >
+
+        <input
+            type="text"
+            name="preis"
+            inputmode="decimal"
+            placeholder="{{ t('purchase_price_per_unit') }}"
+        >
+
+        <select
+            name="waehrung"
+            aria-label="{{ t('currency') }}"
+            required
+        >
+            <option value="{{ produkt.waehrung }}" selected>
+                {{ produkt.waehrung }}
+            </option>
+            {% for code, label in currency_choices %}
+                {% if code != produkt.waehrung %}
+                <option value="{{ code }}">{{ label }}</option>
+                {% endif %}
+            {% endfor %}
+        </select>
+
+        <button class="plus" type="submit">
+            {{ t("store_multiple") }}
+        </button>
+    </form>
+</div>
+
+
+<div class="card">
+    <h2>{{ t("merge_product") }}</h2>
+
+    <p>
+        {{ t("merge_description") }}
+    </p>
+
+    <form
+        method="post"
+        action="/produkt/{{ produkt.id }}/zusammenfuehren"
+    >
+        <select
+            name="ziel_id"
+            required
+        >
+            {% for p in alle_produkte %}
+                {% if p.id != produkt.id %}
+                <option value="{{ p.id }}">
+                    {% if p.marke %}
+                        {{ p.marke }} –
+                    {% endif %}
+                    {{ p.name }}
+                </option>
+                {% endif %}
+            {% endfor %}
+        </select>
+
+        <button
+            class="minus"
+            type="submit"
+            onclick="return confirm('{{ t("merge_confirm") }}')"
+        >
+            {{ t("merge_button") }}
+        </button>
+    </form>
+</div>
+
+
+<div class="card">
+    <h2>{{ t("assigned_barcodes") }}</h2>
+
+    <table class="responsive-table">
+        <tr class="table-head">
+            <th>{{ t("barcode") }}</th>
+            <th>{{ t("assigned_product") }}</th>
+            <th>{{ t("quantity") }}</th>
+            <th>{{ t("action") }}</th>
+            <th></th>
+        </tr>
+
+        {% for barcode in barcodes %}
+        <tr>
+            <td class="mobile-primary" data-label="{{ t('barcode') }}">{{ barcode.ean }}</td>
+
+            <td data-label="{{ t('assigned_product') }}">
+                <select
+                    form="barcode-{{ loop.index }}"
+                    name="produkt_id"
+                >
+                    {% for p in alle_produkte %}
+                    <option
+                        value="{{ p.id }}"
+                        {% if p.id == barcode.produkt_id %}selected{% endif %}
+                    >
+                        {% if p.marke %}
+                            {{ p.marke }} –
+                        {% endif %}
+                        {{ p.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </td>
+
+            <td data-label="{{ t('quantity') }}">
+                <input
+                    form="barcode-{{ loop.index }}"
+                    name="menge"
+                    type="number"
+                    min="1"
+                    value="{{ barcode.menge }}"
+                    required
+                    style="width: 80px;"
+                >
+            </td>
+
+            <td data-label="{{ t('action') }}">
+                <select
+                    form="barcode-{{ loop.index }}"
+                    name="aktion"
+                >
+                    <option
+                        value="entnehmen"
+                        {% if barcode.aktion == "entnehmen" %}selected{% endif %}
+                    >
+                        {{ t("remove") }}
+                    </option>
+
+                    <option
+                        value="einlagern"
+                        {% if barcode.aktion == "einlagern" %}selected{% endif %}
+                    >
+                        {{ t("add_stock") }}
+                    </option>
+                </select>
+            </td>
+
+            <td class="mobile-actions">
+                <form
+                    id="barcode-{{ loop.index }}"
+                    method="post"
+                    action="/barcode/{{ barcode.ean }}/bearbeiten"
+                    style="margin:0 0 8px 0;"
+                >
+                    <button type="submit">
+                        {{ t("save") }}
+                    </button>
+                </form>
+
+                <form
+                    method="post"
+                    action="/produkt/{{ produkt.id }}/barcode/{{ barcode.ean }}/loeschen"
+                    style="margin:0;"
+                    onsubmit="return confirm('{{ t("delete_barcode_confirm") }}');"
+                >
+                    <button
+                        type="submit"
+                        class="minus"
+                        title="{{ t("delete_barcode") }}"
+                    >
+                        🗑️ {{ t("delete_barcode") }}
+                    </button>
+                </form>
+            </td>
+        </tr>
+        {% else %}
+        <tr>
+            <td class="mobile-primary" colspan="4">
+                {{ t("no_barcodes_assigned") }}
+            </td>
+        </tr>
+        {% endfor %}
+
+    </table>
+
+    <div style="margin-top: 20px;">
+        <a class="button filter" href="/barcode">
+            + {{ t("add_another_barcode") }}
+        </a>
+    </div>
+</div>
+
+
+<div class="card">
+    <h2>{{ t("delete_product") }}</h2>
+
+    <p>
+        {{ t("delete_product_warning") }}
+    </p>
+
+    {% if produkt.bestand == 0 %}
+    <form
+        method="post"
+        action="/produkt/{{ produkt.id }}/loeschen"
+    >
+        <button
+            class="minus"
+            type="submit"
+            onclick="return confirm('{{ t("delete_product_confirm") }}')"
+        >
+            {{ t("delete_product_button") }}
+        </button>
+    </form>
+    {% else %}
+    <p>
+        ⚠️ {{ t("delete_product_stock_not_empty") }}
+    </p>
+    {% endif %}
+</div>
+
+
+<div class="card">
+
+    <h2>{{ t("booking_history") }}</h2>
+
+    <div style="margin-bottom: 20px;">
+
+        <a
+            class="button filter {% if zeitraum == '7' %}filter-aktiv{% endif %}"
+            href="/produkt/{{ produkt.id }}?zeitraum=7"
+        >{{ t("last_7_days") }}</a>
+
+        <a
+            class="button filter {% if zeitraum == '30' %}filter-aktiv{% endif %}"
+            href="/produkt/{{ produkt.id }}?zeitraum=30"
+        >{{ t("last_30_days") }}</a>
+
+        <a
+            class="button filter {% if zeitraum == '3m' %}filter-aktiv{% endif %}"
+            href="/produkt/{{ produkt.id }}?zeitraum=3m"
+        >{{ t("last_3_months") }}</a>
+
+        <a
+            class="button filter {% if zeitraum == '6m' %}filter-aktiv{% endif %}"
+            href="/produkt/{{ produkt.id }}?zeitraum=6m"
+        >{{ t("last_6_months") }}</a>
+
+        <a
+            class="button filter {% if zeitraum == '1j' %}filter-aktiv{% endif %}"
+            href="/produkt/{{ produkt.id }}?zeitraum=1j"
+        >{{ t("last_year") }}</a>
+
+        <a
+            class="button filter {% if zeitraum == 'alle' %}filter-aktiv{% endif %}"
+            href="/produkt/{{ produkt.id }}?zeitraum=alle"
+        >
+            {{ t("total") }}
+        </a>
+
+    </div>
+
+    <table class="responsive-table">
+        <tr class="table-head">
+            <th>{{ t("time") }}</th>
+            <th>{{ t("action") }}</th>
+            <th>{{ t("change") }}</th>
+            <th>{{ t("before") }}</th>
+            <th>{{ t("after") }}</th>
+            <th>{{ t("source") }}</th>
+            {% if accounts_enabled %}<th>{{ t("user") }}</th>{% endif %}
+            <th>{{ t("unit_price") }}</th>
+            <th>{{ t("undo") }}</th>
+        </tr>
+
+        {% for b in buchungen %}
+        <tr>
+            <td data-label="{{ t('time') }}">{{ b.zeitpunkt }}</td>
+            <td class="mobile-primary" data-label="{{ t('action') }}">{{ booking_action(b.aktion) }}</td>
+
+            <td data-label="{{ t('change') }}">
+                {% if b.menge is not none %}
+                    {% if b.menge > 0 %}+{% endif %}{{ b.menge }}
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+
+            <td data-label="{{ t('before') }}">
+                {% if b.bestand_vorher is not none %}
+                    {{ b.bestand_vorher }}
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+
+            <td data-label="{{ t('after') }}">
+                {% if b.bestand_nachher is not none %}
+                    {{ b.bestand_nachher }}
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+
+            <td data-label="{{ t('source') }}">{{ b.quelle or "—" }}</td>
+            {% if accounts_enabled %}
+            <td data-label="{{ t('user') }}">{{ b.benutzer_name or t("unassigned") }}</td>
+            {% endif %}
+
+            <td data-label="{{ t('unit_price') }}">
+                {% if b.einzelpreis_cent is not none %}
+                    {{ format_money(b.einzelpreis_cent, b.waehrung) }}
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+
+            <td class="mobile-actions" data-label="{{ t('undo') }}">
+                {% if b.quelle in ("scanner", "scanner-api") and b.storniert == 0 %}
+                    <form method="post" action="/buchung/{{ b.id }}/stornieren">
+                        <input
+                            type="password"
+                            name="passwort"
+                            placeholder="{{ t('password') }}"
+                            required
+                            style="width: 110px;"
+                        >
+                        <button class="minus" type="submit">
+                            {{ t("undo") }}
+                        </button>
+                    </form>
+
+                {% elif b.storniert == 1 %}
+                    {{ t("undone") }}
+
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+
+        </tr>
+
+        {% else %}
+
+        <tr>
+            <td class="mobile-primary" colspan="7">
+                {{ t("no_bookings_period") }}
+            </td>
+        </tr>
+
+        {% endfor %}
+    </table>
+
+</div>
+
+</body>
+</html>

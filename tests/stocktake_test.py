@@ -1,15 +1,19 @@
 """Exercise the complete stocktake, isolation, races, retries and permissions."""
+import json
 import os
 import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 ROOT = Path('/app') if Path('/app/app.py').exists() else Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 TEMP = tempfile.TemporaryDirectory()
 os.environ.update(DATABASE_PATH=TEMP.name+'/test.db', SECRET_KEY='test-stocktake-secret',UPDATE_CHECKER_ENABLED='false')
 from app import app
+from csrf_support import CsrfClient
+app.test_client_class = CsrfClient
 from database import set_setting
 from utils.db import get_db
 from werkzeug.security import generate_password_hash
@@ -21,20 +25,19 @@ class StocktakeTests(unittest.TestCase):
         set_setting('benutzerkonten_aktiv','0')
         self.client=app.test_client()
         with closing(get_db()) as db, db:
-            for table in ('stocktake_drafts','buchungen','standort_bestaende','produkt_barcodes','produkte','benutzer'):
+            for table in ('stocktake_drafts','bestands_umlagerungen','buchungen','standort_bestaende','produkt_barcodes','produkte','benutzer'):
                 db.execute('DELETE FROM '+table)
             db.execute("INSERT OR IGNORE INTO standorte(id,name,aktiv) VALUES(2,'Lager',1)")
             db.execute("INSERT INTO produkte(id,name,bestand,mindestbestand,sollbestand) VALUES(1,'Cola <test>',25,1,10),(2,'Wasser',4,1,10)")
             db.execute('INSERT INTO standort_bestaende(produkt_id,standort_id,bestand,mindestbestand,sollbestand) VALUES(1,1,5,1,10),(1,2,20,1,30),(2,1,4,1,10)')
         self.client.get('/einstellungen/inventur')
-        with self.client.session_transaction() as s:self.csrf=s['stocktake_csrf']
+        with self.client.session_transaction() as s:self.csrf=s['_csrf_token']
 
     def post(self,action,**kw):
-        return self.client.post('/einstellungen/inventur',data=dict(csrf=self.csrf,action=action,**kw))
+        return self.client.post('/einstellungen/inventur',data=dict(csrf_token=self.csrf,action=action,**kw))
 
     def start(self):
         self.assertEqual(self.post('start',location=1).status_code,302)
-        import json
         with closing(get_db()) as db:
             self.draft=json.loads(db.execute('SELECT payload FROM stocktake_drafts').fetchone()[0])['id']
 
@@ -68,8 +71,84 @@ class StocktakeTests(unittest.TestCase):
         with closing(get_db()) as db,db:db.execute('UPDATE standort_bestaende SET bestand=6 WHERE produkt_id=1 AND standort_id=1')
         self.assertEqual(self.post('commit',draft=self.draft).status_code,409)
 
+    def _login_admin(self):
+        set_setting("benutzerkonten_aktiv", "1")
+        with closing(get_db()) as db, db:
+            db.execute("""INSERT INTO benutzer(id,name,login_name,password_hash,rolle)
+                          VALUES (1,'Admin','admin',?,'admin')""",
+                       (generate_password_hash("test-only"),))
+        with self.client.session_transaction() as session:
+            session["user_id"] = 1
+
+    def test_manual_stock_changes_are_logged_refresh_shopping_and_reject_stale_count(self):
+        self._login_admin()
+        self.start()
+        self.counts()
+        from database import set_settings
+
+        set_settings({"ha_einkaufsliste_aktiv": "1", "ha_url": "http://ha.invalid",
+                      "ha_token": "fixture", "shopping_list_scope": "separate"})
+        path = "/einstellungen/standorte/bestand"
+        try:
+            with patch("routes.home_assistant.requests.post") as fake_ha:
+                for stock in (3, 5):
+                    self.assertEqual(self.client.post(path, data={
+                        "product_id": 1, "location_id": 1, "stock": stock,
+                        "minimum": 3, "target": 10,
+                    }).status_code, 302)
+                self.assertEqual(
+                    [(c.args[0].rsplit("/", 1)[-1], c.kwargs["json"]["name"]) for c in fake_ha.call_args_list],
+                    [("add_item", "[Standard] 7x Cola <test>"), ("remove_item", "[Standard] 7x Cola <test>")],
+                )
+            self.assertEqual(self.post("commit", draft=self.draft).status_code, 409)
+            with closing(get_db()) as db:
+                rows = db.execute("""SELECT bestand_vorher,bestand_nachher,quelle,benutzer_id
+                                     FROM buchungen ORDER BY id""")
+                self.assertEqual([tuple(row) for row in rows],
+                                 [(5, 3, "inventory-correction", 1), (3, 5, "inventory-correction", 1)])
+                self.assertEqual(db.execute("SELECT bestand FROM produkte WHERE id=1").fetchone()[0], 25)
+        finally:
+            set_setting("ha_einkaufsliste_aktiv", "0")
+
+    def test_round_trip_transfer_rejects_stale_count(self):
+        self._login_admin()
+        self.start()
+
+        def move(source, target):
+            response = self.client.post("/einstellungen/standorte/umlagern", data={
+                "product_id": 1, "from_location_id": source, "to_location_id": target, "quantity": 2,
+            })
+            self.assertEqual(response.status_code, 302)
+
+        move(1, 2)
+        self.counts()
+        move(2, 1)
+        self.assertEqual(self.post("commit", draft=self.draft).status_code, 409)
+        with closing(get_db()) as db:
+            self.assertEqual(
+                [tuple(row) for row in db.execute(
+                    "SELECT standort_id,bestand FROM standort_bestaende WHERE produkt_id=1 ORDER BY standort_id"
+                )],
+                [(1, 5), (2, 20)],
+            )
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM buchungen").fetchone()[0], 0)
+
+    def test_older_draft_without_transfer_snapshot_requires_restart(self):
+        self.start()
+        self.counts()
+        with closing(get_db()) as db, db:
+            payload = json.loads(db.execute("SELECT payload FROM stocktake_drafts").fetchone()[0])
+            for item in payload["items"]:
+                item.pop("transfer_revision")
+            db.execute("UPDATE stocktake_drafts SET payload=?", (json.dumps(payload),))
+        self.assertEqual(self.post("commit", draft=self.draft).status_code, 409)
+        self.assertEqual(self.post("cancel", draft=self.draft).status_code, 302)
+        self.start()
+        self.counts()
+        self.assertEqual(self.post("commit", draft=self.draft).status_code, 302)
+
     def test_validation_csrf_and_session_isolation(self):
-        self.assertEqual(self.client.post('/einstellungen/inventur',data={'action':'start','location':'1'}).status_code,400)
+        self.assertEqual(self.client.post('/einstellungen/inventur',data={'action':'start','location':'1'},csrf=False).status_code,400)
         self.assertEqual(self.post('start',location=999).status_code,400)
         self.start()
         self.assertEqual(self.post('start',location=1).status_code,409)
@@ -78,8 +157,8 @@ class StocktakeTests(unittest.TestCase):
             self.assertEqual(self.post('count',draft=self.draft,product=1,count=v).status_code,400)
         self.assertEqual(self.post('count',draft='wrong',product=1,count=2).status_code,409)
         other=app.test_client();other.get('/einstellungen/inventur')
-        with other.session_transaction() as s:token=s['stocktake_csrf']
-        self.assertEqual(other.post('/einstellungen/inventur',data=dict(csrf=token,action='commit',draft=self.draft)).status_code,409)
+        with other.session_transaction() as s:token=s['_csrf_token']
+        self.assertEqual(other.post('/einstellungen/inventur',data=dict(csrf_token=token,action='commit',draft=self.draft)).status_code,409)
         self.assertEqual(self.post('cancel',draft=self.draft).status_code,302)
 
     def test_permission_and_empty(self):

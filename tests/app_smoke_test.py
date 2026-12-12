@@ -28,6 +28,8 @@ def timestamp(days_ago, hour):
 
 try:
     from app import app
+    from csrf_support import CsrfClient
+    app.test_client_class = CsrfClient
     from translation import translate
 
     connection = sqlite3.connect(database_file.name)

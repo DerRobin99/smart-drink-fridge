@@ -1,17 +1,36 @@
 # Secrets / Environment
 .env
+.env.*
 *.env
+!.env.example
 
 # Databases
 *.db
 *.db-journal
 *.db-shm
 *.db-wal
+*.db.*
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite.*
+*.sqlite3.*
+/data/
 
 # Python
 __pycache__/
 *.py[cod]
 .coverage
+.coverage.*
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
 coverage/
 venv/
 .venv/
@@ -20,9 +39,41 @@ venv/
 *.bak
 *.backup
 *.old
+**/backups/*
+!**/backups/.gitkeep
+*.sql
+*.sql.gz
+*.db.gz
+*.sqlite.gz
+*.sqlite3.gz
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+
+# Private runtime state, camera snapshots and offline booking queues
+scanner-network-credentials.*
+offline-*.jsonl
+offline-*.tmp
+offline-*.lock
+scanner-diagnostics.json
+scanner-diagnostics.tmp
+scanner-command.json
+scanner-command.tmp
+scanner-last-frame.jpg
+scanner-discovery/
+remote-scanners/
+logs/
+*.log
+*.log.*
+/outputs/
 
 # OS / Editor
 .DS_Store
+._*
+*.swp
+*.swo
+*~
 .vscode/
 .idea/
 
@@ -30,6 +81,19 @@ venv/
 *.pem
 *.key
 *.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+.ssh/
+.cloudflared/
+cloudflared/
+.git-credentials
+.netrc
+.npmrc
+.pypirc
+credentials.json
+service-account*.json
 secrets/
 id_rsa*
 id_ed25519*

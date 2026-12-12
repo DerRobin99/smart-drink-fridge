@@ -68,7 +68,8 @@ backup_settings = {
     "last_backup_error": "",
 }
 original_backup_get_setting = backup.get_setting
-backup.get_setting = lambda key, default=None: backup_settings.get(key, default)
+original_backup_get_settings = backup.get_settings
+backup.get_settings = lambda defaults: {key: backup_settings.get(key, value) for key, value in defaults.items()}
 schedule = backup.backup_schedule(
     backup.datetime.fromisoformat("2026-08-02T04:00:00")
 )
@@ -124,6 +125,7 @@ managed_settings = {
     "last_backup": "", "backup_path": "/data/backups",
 }
 backup.get_setting = lambda key, default=None: managed_settings.get(key, default)
+backup.get_settings = lambda defaults: {key: managed_settings.get(key, value) for key, value in defaults.items()}
 backup.set_setting = lambda key, value: managed_settings.__setitem__(key, str(value))
 original_create_backup = backup.create_backup
 original_cleanup_backups = backup.cleanup_backups
@@ -143,6 +145,7 @@ assert managed_settings["last_backup_status"] == "failed"
 backup.create_backup = original_create_backup
 backup.cleanup_backups = original_cleanup_backups
 backup.get_setting = original_backup_get_setting
+backup.get_settings = original_backup_get_settings
 
 original_schedule = backup.backup_schedule
 original_managed = backup.create_managed_backup
@@ -184,8 +187,8 @@ backup.create_managed_backup = original_managed
 
 # Pushover secrets, fallback settings, event filtering, and HTTP outcomes.
 settings = {}
-notifications.get_setting = lambda key, default=None: settings.get(key, default)
-notifications.set_setting = lambda key, value: settings.__setitem__(key, str(value))
+notifications.get_settings = lambda defaults: {key: settings.get(key, value) for key, value in defaults.items()}
+notifications.set_settings = lambda values: settings.update({key: str(value) for key, value in values.items()})
 encrypted = notifications.encrypt_secret("secret-value")
 assert notifications.decrypt_secret(encrypted) == "secret-value"
 assert notifications.decrypt_secret("broken") == ""

@@ -1,0 +1,147 @@
+{% include "fragments/page_start.html" %}
+<div class="page-hero">
+    <div>
+        <div class="eyebrow">Smart Drink Fridge</div>
+        <h1>{{ t("home") }}</h1>
+        <p>{{ t("dashboard_subtitle") }}</p>
+    </div>
+    <a class="button primary-action" href="/barcode">
+        ＋ {{ t("barcode_add") }}
+    </a>
+</div>
+
+{% for message in get_flashed_messages(category_filter=['inventory_error']) %}
+<p class="card" role="alert">{{ message }}</p>
+{% endfor %}
+
+<div class="stats">
+    <details class="stat">
+        <summary>{{ t("phone_start") }}</summary>
+        <p>{{ t("phone_start_hint") }}</p>
+        <a href="https://apps.apple.com/app/smart-drink-fridge/id6799288886">iPhone / Apple Watch</a>
+        · <a href="https://github.com/DerRobin99/smart-drink-fridge/blob/main/docs/android-testing.md">Android</a>
+    </details>
+    <div class="stat">
+        <div class="stat-label">{{ t("products_count") }}</div>
+        <div class="stat-zahl">{{ summary.products }}</div>
+        <div class="stat-label">{{ t("products") }}</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">{{ t("units_in_stock") }}</div>
+        <div class="stat-zahl">{{ summary.units }}</div>
+        <div class="stat-label">{{ t("drinks") }}</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">{{ t("low_stock") }}</div>
+        <div class="stat-zahl">{{ summary.low_stock }}</div>
+        <div class="stat-label">{{ t("products") }}</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">{{ t("last_7_days") }}</div>
+        <div class="stat-zahl">{{ summary.consumed_7 }}</div>
+        <div class="stat-label">{{ t("drinks") }}</div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>{{ t('inventory_overview') }}</h2>
+
+    <div class="product-grid">
+        {% for p in produkte %}
+        <article class="product-card">
+            <div class="product-head">
+                <div>
+                    <a class="product-title" href="/produkt/{{ p.id }}">{{ p.name }}</a>
+                    <div class="product-meta">
+                        {{ p.marke or t("without_brand") }}
+                        {% if p.verpackungsinfo %} · {{ p.verpackungsinfo }}{% endif %}
+                        · {{ p.barcode_count }} Barcode{% if p.barcode_count != 1 %}s{% endif %}
+                    </div>
+                </div>
+                <div class="stock-pill {% if p.bestand <= 0 %}empty{% elif p.bestand <= p.mindestbestand %}low{% endif %}">
+                    <small>{{ t('total') }}</small> {{ p.bestand }}
+                </div>
+            </div>
+
+            <div class="stock-track" title="{{ p.bestand }} / {{ p.sollbestand or p.bestand }}">
+                <div class="stock-fill" style="width:{% if p.bestand <= 0 %}0{% elif not p.sollbestand or p.bestand >= p.sollbestand %}100{% else %}{{ (p.bestand * 100 / p.sollbestand)|round|int }}{% endif %}%"></div>
+            </div>
+
+            <div class="product-footer">
+                <a href="/produkt/{{ p.id }}">{{ t("open_product") }} →</a>
+                {% if booking_location %}
+                <div class="product-actions">
+                    <span class="product-meta">{{ booking_location.location_name }}: {{ p.booking_stock }}</span>
+                    <form method="post" action="/bestand/{{ p.id }}/minus">
+                        <input type="hidden" name="next" value="/">
+                        <button class="minus" type="submit" aria-label="{{ t('remove_one') }}" {% if p.booking_stock <= 0 %}disabled{% endif %}>−</button>
+                    </form>
+                    <form method="post" action="/bestand/{{ p.id }}/plus">
+                        <input type="hidden" name="next" value="/">
+                        <button class="plus" type="submit" aria-label="{{ t('add_one') }}">＋</button>
+                    </form>
+                </div>
+                {% endif %}
+            </div>
+        </article>
+        {% else %}
+        <div class="empty-state">
+            <p>{{ t("no_products_yet") }}</p>
+            <a class="button primary-action" href="/barcode">{{ t("add_first_product") }}</a>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="card">
+    <h2>{{ t("recent_activity") }}</h2>
+
+    <table class="responsive-table">
+        <tr class="table-head">
+            <th>{{ t("time") }}</th>
+            <th>{{ t("product") }}</th>
+            <th>{{ t("change") }}</th>
+            <th>{{ t("stock") }}</th>
+            <th>{{ t("source") }}</th>
+            {% if accounts_enabled %}<th>{{ t("user") }}</th>{% endif %}
+        </tr>
+
+        {% for b in buchungen %}
+        <tr>
+            <td data-label="{{ t('time') }}">{{ b.zeitpunkt }}</td>
+
+            <td class="mobile-primary" data-label="{{ t('product') }}">
+                {% if b.linked_product_id is not none %}
+                <a href="{{ url_for('products.produkt_detail', produkt_id=b.linked_product_id) }}">{{ b.produkt }}</a>
+                {% else %}
+                {{ b.produkt }}
+                {% endif %}
+            </td>
+
+            <td data-label="{{ t('change') }}">
+                {% if b.menge is not none %}
+                    {% if b.menge > 0 %}+{% endif %}{{ b.menge }}
+                {% else %}
+                    {{ booking_action(b.aktion) }}
+                {% endif %}
+            </td>
+
+            <td data-label="{{ t('stock') }}">
+                {% if b.bestand_nachher is not none %}
+                    {{ b.bestand_nachher }}
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+
+            <td data-label="{{ t('source') }}">{{ b.quelle or "—" }}</td>
+            {% if accounts_enabled %}
+            <td data-label="{{ t('user') }}">{{ b.benutzer_name or t("unassigned") }}</td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+    </table>
+</div>
+
+</body>
+</html>
