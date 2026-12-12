@@ -560,3 +560,27 @@ usage_password=Administration/cancellation password
 usage_disable=Disable usage statistics
 usage_consent=I want to send this optional weekly report to the named recipient.
 usage_enable=Opt in
+
+# Guided stocktake
+stocktake_title=Stocktake
+stocktake_intro=Choose a location and count each drink. Stock stays unchanged until you confirm the summary. Products without stock at this location are included.
+stocktake_location=Location
+stocktake_start=Start stocktake
+stocktake_scope=Count only stock at this location.
+stocktake_expected=Recorded stock
+stocktake_count=Counted stock
+stocktake_next=Next
+stocktake_back=Back
+stocktake_done=Stocktake completed
+stocktake_review=Review summary
+stocktake_saved=Stocktake saved. Differences are recorded as stock corrections in the history.
+stocktake_confirm_help=Check your counts. Confirm to save all differences together.
+stocktake_result=Result
+stocktake_matches=Matches
+stocktake_difference=Difference
+stocktake_edit=Edit
+stocktake_confirm=Complete stocktake
+stocktake_new=New stocktake
+stocktake_cancel=Discard stocktake
+stocktake_empty=There are no drinks to count yet.
+stocktake_conflict=Products or stock changed during this stocktake. Nothing was applied. Discard this stocktake and count again to preserve concurrent bookings.

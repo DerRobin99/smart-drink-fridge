@@ -9,6 +9,21 @@
 
 Smart Drink Fridge is a self-hosted drink inventory system for Raspberry Pi and Docker. Scan a barcode when you take a bottle or can; stock, history, statistics and shopping lists update automatically.
 
+## Try it in your browser
+
+[**Open the live browser demo →**](https://fridge-demo.r-mueller.net/)
+
+No installation or account required. Explore sample stock, book drinks and try a
+guided stocktake. All visitors share synthetic data which resets hourly;
+administration and external integrations are disabled. Do not enter personal data.
+
+## Guided stocktake
+
+Open **Settings → Stocktake**, choose a location, and enter the actual count for
+each drink. The summary shows matches and differences; confirm to save all
+corrections together. Other locations are unchanged. If products or stock change
+while counting, the stocktake must be restarted to preserve concurrent bookings.
+
 ## Now on the App Store
 
 The native **Smart Drink Fridge app for iPhone and Apple Watch is available now**.
@@ -100,7 +115,14 @@ Smart Drink Fridge is actively maintained. Stable versions and release notes are
 
 Contributions and translation corrections are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), open an [issue](https://github.com/DerRobin99/smart-drink-fridge/issues), or start a [discussion](https://github.com/DerRobin99/smart-drink-fridge/discussions).
 
-## What's new in 1.12.0
+## What's new in 1.14.0
+
+- Guided location-specific stocktake with a review screen and atomic confirmation.
+- Draft counts leave live stock unchanged; conflicts and duplicate submissions are protected.
+- Isolated public browser demo with hourly sample-data resets.
+- Android roadmap now reflects the ongoing Google Play closed test.
+
+## Highlights from 1.12.0
 
 - Adds location-specific counted-stock corrections with a separate history entry and a smartphone quick start.
 - Makes database migrations transactional, verifies backup snapshots, and excludes live and unrelated databases from backup rotation.

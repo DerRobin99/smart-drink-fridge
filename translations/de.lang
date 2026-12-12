@@ -559,3 +559,27 @@ usage_password=Administrations-/Stornopasswort
 usage_disable=Nutzungsstatistik ausschalten
 usage_consent=Ich möchte diese freiwillige Wochenmeldung an den genannten Empfänger senden.
 usage_enable=Freiwillig einschalten
+
+# Guided stocktake
+stocktake_title=Inventur
+stocktake_intro=Wähle den Standort und zähle die Getränke nacheinander. Bis zur Abschlussbestätigung bleibt der Bestand unverändert. Auch Produkte ohne bisherigen Bestand an diesem Standort werden angezeigt.
+stocktake_location=Standort
+stocktake_start=Inventur starten
+stocktake_scope=Es zählt nur der Bestand an diesem Standort.
+stocktake_expected=Bisheriger Bestand
+stocktake_count=Gezählter Bestand
+stocktake_next=Weiter
+stocktake_back=Zurück
+stocktake_done=Inventur abgeschlossen
+stocktake_review=Abschluss prüfen
+stocktake_saved=Die Inventur wurde gespeichert. Abweichungen sind als Bestandskorrekturen in der Historie dokumentiert.
+stocktake_confirm_help=Prüfe die Zählungen. Erst mit „Inventur abschließen“ werden alle Abweichungen gemeinsam gespeichert.
+stocktake_result=Ergebnis
+stocktake_matches=Passt
+stocktake_difference=Abweichung
+stocktake_edit=Ändern
+stocktake_confirm=Inventur abschließen
+stocktake_new=Neue Inventur
+stocktake_cancel=Inventur verwerfen
+stocktake_empty=Es gibt noch keine Getränke zum Zählen.
+stocktake_conflict=Während der Inventur wurden Getränke oder Bestände verändert. Es wurde nichts übernommen. Bitte verwirf diese Inventur und zähle erneut, damit zwischenzeitliche Buchungen erhalten bleiben.

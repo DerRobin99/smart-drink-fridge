@@ -431,6 +431,11 @@ MIGRATIONS = [
                WHERE id IN (SELECT product_id FROM inventory_migration_discrepancies)""",
         ],
     ),
+    (16, "Guided stocktake drafts", [
+        """CREATE TABLE stocktake_drafts (
+            owner TEXT PRIMARY KEY, user_id INTEGER, created_at REAL NOT NULL, payload TEXT NOT NULL
+        )""",
+    ]),
 ]
 
 

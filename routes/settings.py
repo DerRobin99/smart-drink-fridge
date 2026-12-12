@@ -274,6 +274,7 @@ def create_settings_blueprint(
             </a>
 
             <h1>⚙️ {{ t("settings") }}</h1>
+            <p><a class="button filter" href="/einstellungen/inventur">{{ t("stocktake_title") }}</a></p>
             <p><a href="/einstellungen/nutzung">{{ t("usage_title") }}</a></p>
 
             {% with messages = get_flashed_messages(with_categories=true) %}

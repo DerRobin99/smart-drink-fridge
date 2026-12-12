@@ -1,0 +1,37 @@
+services:
+  web:
+    image: smart-drink-fridge-demo:local
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    mem_limit: 384m
+    cpus: 0.75
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=32m,uid=65532,gid=65532
+      - /tmp:rw,noexec,nosuid,size=16m,uid=65532,gid=65532
+    network_mode: none
+    volumes: ["socket:/socket"]
+  proxy:
+    network_mode: bridge
+    image: nginxinc/nginx-unprivileged:stable-alpine
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 64m
+    ports: ["127.0.0.1:8186:8080"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - socket:/socket:ro
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+volumes:
+  socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,mode=1777

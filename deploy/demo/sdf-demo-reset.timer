@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly reset of Smart Drink Fridge public demo
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

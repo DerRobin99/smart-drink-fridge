@@ -379,6 +379,8 @@ app.register_blueprint(statistics_bp)
 app.register_blueprint(products_bp)
 app.register_blueprint(language_bp)
 app.register_blueprint(inventory_bp)
+from routes.stocktake import stocktake_bp
+app.register_blueprint(stocktake_bp)
 app.register_blueprint(barcodes_bp)
 app.register_blueprint(api_bp)
 from routes.usage import usage_bp

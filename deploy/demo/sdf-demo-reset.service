@@ -1,0 +1,9 @@
+[Unit]
+Description=Reset Smart Drink Fridge sample data
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/robin/docker/smart-drink-fridge-demo
+ExecStart=/usr/bin/docker compose -p sdf-demo restart web

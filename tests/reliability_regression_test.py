@@ -165,6 +165,12 @@ try:
     assert result["ok"]
     assert sync_calls == ["synced"]
 
+    # Run the guided stocktake regressions through this existing CI entrypoint.
+    import unittest
+    from stocktake_test import StocktakeTests
+    result = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(StocktakeTests))
+    assert result.wasSuccessful(), "Stocktake regression tests failed"
+
     print("All reliability regression tests passed.")
 finally:
     data_directory.cleanup()
