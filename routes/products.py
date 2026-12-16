@@ -145,9 +145,7 @@ def produkt_bearbeiten(produkt_id):
     conn.commit()
     conn.close()
 
-    return redirect(
-        f"/produkt/{produkt_id}"
-    )
+    return redirect(url_for("products.produkt_detail", produkt_id=produkt_id))
 
 
 @products_bp.route("/produkt/<int:produkt_id>")
@@ -488,7 +486,7 @@ def barcode_loeschen(produkt_id, ean):
 
     conn.close()
 
-    return redirect(f"/produkt/{produkt_id}")
+    return redirect(url_for("products.produkt_detail", produkt_id=produkt_id))
 
 
 @products_bp.route("/produkt/<int:produkt_id>/loeschen", methods=["POST"])
@@ -515,7 +513,7 @@ def produkt_loeschen(produkt_id):
     ).fetchone()
     if produkt["bestand"] != 0 or location_has_stock:
         conn.close()
-        return redirect(f"/produkt/{produkt_id}")
+        return redirect(url_for("products.produkt_detail", produkt_id=produkt_id))
 
     for row in conn.execute("SELECT ean FROM produkt_barcodes WHERE produkt_id=?", (produkt_id,)):
         link_legacy_barcode_bookings(conn, row["ean"], produkt_id)

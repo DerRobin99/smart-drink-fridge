@@ -211,13 +211,18 @@ try:
         expect(client.get(f"/sprache/{language}"), 302)
 
     # Deletion is protected while stock exists, then succeeds at zero stock.
-    expect(client.post(f"/produkt/{product_id}/loeschen"), 302)
+    blocked_delete = client.post(f"/produkt/{product_id}/loeschen")
+    expect(blocked_delete, 302)
+    assert blocked_delete.headers["Location"] == f"/produkt/{product_id}"
+    assert client.post('/produkt/1%2F%2Fevil.example/loeschen').status_code == 404
     conn = sqlite3.connect(database_file.name)
     conn.execute("UPDATE produkte SET bestand = 0 WHERE id = ?", (product_id,))
     conn.commit()
     conn.close()
     # An inconsistent cached total must not allow deletion of real location stock.
-    expect(client.post(f"/produkt/{product_id}/loeschen"), 302)
+    blocked_delete = client.post(f"/produkt/{product_id}/loeschen")
+    expect(blocked_delete, 302)
+    assert blocked_delete.headers["Location"] == f"/produkt/{product_id}"
     expect(client.get(f"/produkt/{product_id}"), 200)
     with sqlite3.connect(database_file.name) as conn:
         conn.execute("UPDATE standort_bestaende SET bestand=0 WHERE produkt_id=?", (product_id,))
