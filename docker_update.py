@@ -46,6 +46,9 @@ def docker_request(method, path, body=None):
     if not data:
         return None
 
+    if "/logs?" in path:
+        return decode_docker_logs(data)
+
     if path.startswith("/images/create?"):
         for line in data.splitlines():
             try:
@@ -57,9 +60,7 @@ def docker_request(method, path, body=None):
 
     try:
         return json.loads(data)
-    except json.JSONDecodeError:
-        if "/logs?" in path:
-            return decode_docker_logs(data)
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return data.decode(errors="replace")
 
 
@@ -342,6 +343,7 @@ def start_docker_update(target_version=""):
             f"/containers/create?name={HELPER_NAME}",
             {
                 "Image": WATCHTOWER_IMAGE,
+                "Env": ["DOCKER_API_VERSION=1.40"],
                 "Cmd": [
                     "--run-once",
                     "--cleanup",

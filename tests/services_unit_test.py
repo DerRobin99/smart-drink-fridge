@@ -253,6 +253,7 @@ assert not docker_update.docker_update_in_progress()
 assert docker_update.start_docker_update()
 assert any(path == "/containers/helper-id/start" for _, path, _ in requests_seen)
 create_body = next(body for method, path, body in requests_seen if path.startswith("/containers/create"))
+assert "DOCKER_API_VERSION=1.40" in create_body["Env"]
 assert "smart-drink-fridge-web" in create_body["Cmd"]
 assert "smart-drink-fridge-scanner" in create_body["Cmd"]
 original_managed_container_names = docker_update.managed_container_names
@@ -367,6 +368,11 @@ DockerConnection.response = DockerResponse(200, b'{"ok":true}')
 assert docker_update.docker_request("GET", "/json")["ok"] is True
 DockerConnection.response = DockerResponse(200, b"plain")
 assert docker_update.docker_request("GET", "/plain") == "plain"
+log_text = b"Docker API client version too old\n"
+DockerConnection.response = DockerResponse(200, b"\x02\x00\x00\x00" + len(log_text).to_bytes(4, 'big') + log_text)
+assert docker_update.docker_request("GET", "/containers/helper/logs?stderr=1") == log_text.decode()
+DockerConnection.response = DockerResponse(200, b"\xff\xfe\xff")
+assert docker_update.docker_request("GET", "/plain")
 DockerConnection.response = DockerResponse(500, b"denied")
 try:
     docker_update.docker_request("GET", "/failure")
