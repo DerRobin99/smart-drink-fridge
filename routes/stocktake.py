@@ -3,9 +3,18 @@ import json
 import secrets
 import time
 from contextlib import closing
+from datetime import datetime
+from io import BytesIO
+from xml.sax.saxutils import escape
 
-from flask import Blueprint, abort, current_app, redirect, request, session, url_for
+from flask import Blueprint, abort, current_app, redirect, request, send_file, session, url_for
 from location_inventory import adjust_location_stock, record_inventory_correction, resolve_location
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 from routes.home_assistant import sync_home_assistant_shopping_list_data
 from utils.auth import booking_user, settings_admin_required
 from utils.db import get_db
@@ -67,6 +76,14 @@ PAGE = HTML_START + '''
 {% endif %}
 <form method="post" style="margin-top:24px"><input type="hidden" name="draft" value="{{ draft.id }}"><button class="filter" name="action" value="cancel">{{ t('stocktake_new') if draft.status == 'done' else t('stocktake_cancel') }}</button></form>
 {% endif %}
+{% if reports %}
+<h2>{{ t('stocktake_archive') }}</h2>
+<div style="overflow-x:auto"><table><thead><tr><th>{{ t('stocktake_date') }}</th><th>{{ t('stocktake_location') }}</th><th>{{ t('stocktake_person') }}</th><th>{{ t('stocktake_report_actions') }}</th></tr></thead><tbody>
+{% for report in reports %}<tr><td>{{ report.completed_at }}</td><td>{{ report.location_name }}</td><td>{{ report.user_name }}</td><td>
+<a href="{{ url_for('stocktake.download_report', report_id=report.id) }}">{{ t('stocktake_download') }}</a>
+<form method="post" action="{{ url_for('stocktake.delete_report', report_id=report.id) }}" style="display:inline" onsubmit="return confirm({{ t('stocktake_delete_confirm')|tojson|forceescape }})"><button class="filter">{{ t('stocktake_delete') }}</button></form>
+</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
 '''
 
 
@@ -100,6 +117,14 @@ def _commit_draft(conn, draft, user_id, user_name):
             record_inventory_correction(
                 conn, item['id'], draft['location_id'], stock['before'], stock['after'], user_id, user_name,
             )
+    completed_at = datetime.now().astimezone().isoformat(timespec='seconds')
+    report_items = [{'name': item['name'], 'before': item['expected'], 'after': item['count']}
+                    for item in draft['items']]
+    cursor = conn.execute(
+        'INSERT INTO stocktake_reports(completed_at,location_name,user_name,payload) VALUES(?,?,?,?)',
+        (completed_at, location['name'], user_name or '', json.dumps(report_items, ensure_ascii=False)),
+    )
+    draft['report_id'] = cursor.lastrowid
     draft['status'] = 'done'
     return True
 
@@ -155,6 +180,7 @@ def stocktake():
         if request.method == 'POST':
             draft, error, status, changed = _apply_action(conn, owner, user_id, user_name, draft)
         locations = conn.execute('SELECT id,name FROM standorte WHERE aktiv=1 ORDER BY name').fetchall()
+        reports = conn.execute('SELECT id,completed_at,location_name,user_name FROM stocktake_reports ORDER BY id DESC').fetchall()
         conn.commit()
     if changed:
         try:
@@ -166,4 +192,55 @@ def stocktake():
     step = next((n for n, i in enumerate(draft['items']) if 'count' not in i), len(draft['items'])) if draft else 0
     if draft and request.args.get('step', '').isdigit():
         step = min(int(request.args['step']), step)
-    return render_page(PAGE, draft=draft, locations=locations, step=step, error=error), status
+    return render_page(PAGE, draft=draft, locations=locations, reports=reports, step=step, error=error), status
+
+
+@stocktake_bp.get('/einstellungen/inventur/abschluss/<int:report_id>.pdf')
+@settings_admin_required
+def download_report(report_id):
+    with closing(get_db()) as conn:
+        report = conn.execute('SELECT * FROM stocktake_reports WHERE id=?', (report_id,)).fetchone()
+    if report is None:
+        abort(404)
+    font = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+    pdfmetrics.registerFont(TTFont('StocktakeSans', font))
+    styles = getSampleStyleSheet()
+    for style in styles.byName.values():
+        style.fontName = 'StocktakeSans'
+    body = styles['BodyText']
+    title = styles['Title']
+    def paragraph(value):
+        return Paragraph(escape(str(value)), body)
+    content = [Paragraph('Inventurabschluss', title), Spacer(1, 6 * mm),
+               paragraph(f"Datum: {report['completed_at']}"),
+               paragraph(f"Standort: {report['location_name']}"),
+               paragraph(f"Durchgeführt von: {report['user_name'] or '–'}"), Spacer(1, 6 * mm)]
+    rows = [[paragraph(label) for label in ('Produkt', 'Vorher', 'Nachher', 'Differenz')]]
+    for item in json.loads(report['payload']):
+        rows.append([paragraph(item['name']), paragraph(item['before']), paragraph(item['after']),
+                     paragraph(f"{item['after'] - item['before']:+d}")])
+    table = LongTable(rows, colWidths=[85 * mm, 25 * mm, 25 * mm, 25 * mm], repeatRows=1)
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.lightgrey),
+        ('GRID', (0, 0), (-1, -1), 0.3, colors.grey),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.whitesmoke]),
+    ]))
+    content.append(table)
+    output = BytesIO()
+    SimpleDocTemplate(output, leftMargin=20 * mm, rightMargin=20 * mm).build(content)
+    output.seek(0)
+    response = send_file(output, mimetype='application/pdf', as_attachment=True,
+                         download_name=f'inventur-{report_id}.pdf', max_age=0)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@stocktake_bp.post('/einstellungen/inventur/abschluss/<int:report_id>/loeschen')
+@settings_admin_required
+def delete_report(report_id):
+    with closing(get_db()) as conn, conn:
+        result = conn.execute('DELETE FROM stocktake_reports WHERE id=?', (report_id,))
+        if not result.rowcount:
+            abort(404)
+    return redirect(url_for('stocktake.stocktake'))

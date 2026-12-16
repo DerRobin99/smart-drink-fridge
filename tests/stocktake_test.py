@@ -25,7 +25,7 @@ class StocktakeTests(unittest.TestCase):
         set_setting('benutzerkonten_aktiv','0')
         self.client=app.test_client()
         with closing(get_db()) as db, db:
-            for table in ('stocktake_drafts','bestands_umlagerungen','buchungen','standort_bestaende','produkt_barcodes','produkte','benutzer'):
+            for table in ('stocktake_reports','stocktake_drafts','bestands_umlagerungen','buchungen','standort_bestaende','produkt_barcodes','produkte','benutzer'):
                 db.execute('DELETE FROM '+table)
             db.execute("INSERT OR IGNORE INTO standorte(id,name,aktiv) VALUES(2,'Lager',1)")
             db.execute("INSERT INTO produkte(id,name,bestand,mindestbestand,sollbestand) VALUES(1,'Cola <test>',25,1,10),(2,'Wasser',4,1,10)")
@@ -65,6 +65,37 @@ class StocktakeTests(unittest.TestCase):
             db.execute("INSERT INTO buchungen(ean,produkt,aktion,produkt_id,standort_id) VALUES('x','Wasser','Entnommen',2,1)")
         self.assertEqual(self.post('commit',draft=self.draft).status_code,409)
         with closing(get_db()) as db:self.assertEqual(db.execute('SELECT bestand FROM produkte WHERE id=1').fetchone()[0],25)
+
+    def test_report_archive_download_delete_and_permissions(self):
+        self.start(); self.counts()
+        self.assertEqual(self.post('commit', draft=self.draft).status_code, 302)
+        self.assertEqual(self.post('commit', draft=self.draft).status_code, 302)
+        with closing(get_db()) as db:
+            reports = db.execute('SELECT * FROM stocktake_reports').fetchall()
+            self.assertEqual(len(reports), 1)
+            report_id = reports[0]['id']
+            self.assertTrue(reports[0]['completed_at'])
+            self.assertEqual(reports[0]['location_name'], 'Standard')
+            self.assertEqual(json.loads(reports[0]['payload']), [
+                {'name': 'Cola <test>', 'before': 5, 'after': 3},
+                {'name': 'Wasser', 'before': 4, 'after': 4},
+            ])
+        pdf_path = f'/einstellungen/inventur/abschluss/{report_id}.pdf'
+        delete_path = f'/einstellungen/inventur/abschluss/{report_id}/loeschen'
+        response = self.client.get(pdf_path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'application/pdf')
+        self.assertTrue(response.data.startswith(b'%PDF-'))
+        self.assertEqual(self.client.post(delete_path, csrf=False).status_code, 400)
+        set_setting('benutzerkonten_aktiv', '1')
+        self.assertEqual(self.client.get(pdf_path).status_code, 302)
+        self.assertEqual(self.client.post(delete_path).status_code, 302)
+        set_setting('benutzerkonten_aktiv', '0')
+        self.assertEqual(self.client.post(delete_path).status_code, 302)
+        self.assertEqual(self.client.get(pdf_path).status_code, 404)
+        with closing(get_db()) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM stocktake_reports').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM buchungen').fetchone()[0], 1)
 
     def test_changed_stock_and_removed_location(self):
         self.start();self.counts()

@@ -124,6 +124,8 @@ For upgrades, configuration, Raspberry Pi hardware, remote scanners, backups and
 
 Smart Drink Fridge is actively maintained. Stable versions and release notes are published under [Releases](https://github.com/DerRobin99/smart-drink-fridge/releases); planned work is tracked in the [Roadmap](ROADMAP.md).
 
+Completed stocktakes are archived under Settings → Stocktake. Administrators can download a PDF with the location, completion time, user, previous and counted stock, and differences, or delete an archived report without deleting stock corrections. The PDF export requires the DejaVu Sans font (`fonts-dejavu-core` on Debian); it is included in the Docker image.
+
 Contributions and translation corrections are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), open an [issue](https://github.com/DerRobin99/smart-drink-fridge/issues), or start a [discussion](https://github.com/DerRobin99/smart-drink-fridge/discussions).
 
 ## What's new in 1.14.0

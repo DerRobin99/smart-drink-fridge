@@ -1,5 +1,7 @@
 FROM ghcr.io/derrobin99/smart-drink-fridge:v1.13.1
-RUN pip install --no-cache-dir gunicorn==27.0.1
+RUN pip install --no-cache-dir gunicorn==27.0.1 reportlab \
+    && apt-get update && apt-get install -y fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
 COPY *.py /app/
 COPY routes /app/routes
 COPY utils /app/utils

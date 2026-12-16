@@ -9,3 +9,4 @@ zeroconf
 pyscard
 cryptography
 httpx[http2]
+reportlab

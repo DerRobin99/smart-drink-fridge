@@ -439,6 +439,12 @@ MIGRATIONS = [
     (17, "Zeitindex fuer Buchungen", [
         "CREATE INDEX IF NOT EXISTS idx_buchungen_zeitpunkt ON buchungen(zeitpunkt)",
     ]),
+    (18, "Abgeschlossene Inventuren", [
+        """CREATE TABLE stocktake_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, completed_at TEXT NOT NULL,
+            location_name TEXT NOT NULL, user_name TEXT NOT NULL, payload TEXT NOT NULL
+        )""",
+    ]),
 ]
 
 

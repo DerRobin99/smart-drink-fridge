@@ -96,6 +96,8 @@ jobs:
               python3 -m coverage run --append --source=/app \
                 --omit="/app/tests/*" /tests/csrf_test.py && \
               python3 -m coverage run --append --source=/app \
+                --omit="/app/tests/*" /tests/stocktake_test.py && \
+              python3 -m coverage run --append --source=/app \
                 --omit="/app/tests/*" /tests/usage_reporting_test.py && \
               python3 -m coverage xml -o /coverage/coverage.xml && \
               python3 -m coverage report --fail-under=90'
