@@ -1,10 +1,12 @@
+# Even one small fix helps. Edit only the text after the first equals sign (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=English
 save_button=Save
 settings_title=Settings
 product_stock=Stock
 
-
-app_title=
+app_title=Drink Fridge
 show_statistics=Show statistics
 add_barcode=Add barcode
 current_inventory=Current inventory
@@ -74,6 +76,7 @@ not_found_manual=Not found. Product name can be entered manually.
 product_search_error=Error while searching for product.
 barcode_action=Action
 language=Language
+improve_translation=Improve this translation on GitHub
 german=German
 english=English
 backup=Backup

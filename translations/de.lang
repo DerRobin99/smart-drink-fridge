@@ -1,3 +1,6 @@
+# Schon eine Korrektur hilft. Ändere nur den Text nach dem ersten Gleichheitszeichen (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Deutsch
 save_button=Speichern
 settings_title=Einstellungen
@@ -73,6 +76,7 @@ product_search_error=Fehler bei der Produktsuche.
 statistics=Statistiken anzeigen
 barcode_action=Aktion
 language=Sprache
+improve_translation=Übersetzung auf GitHub verbessern
 german=Deutsch
 english=Englisch
 backup=Backup

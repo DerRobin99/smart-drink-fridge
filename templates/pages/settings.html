@@ -194,9 +194,7 @@
     })();
 </script>
 
-<div class="card">
-    <h2>{{ t("home_assistant") }}</h2>
-
+<div class="card" id="language-settings">
     <form method="post" id="general-settings">
     <div style="
         margin-bottom:24px;
@@ -211,10 +209,11 @@
             font-weight:700;
         ">
             🌐 {{ t("language") }}
+        </label>
         <select
             id="language"
             name="language"
-            onchange="window.location.href='/sprache/' + this.value"
+            onchange="window.location.href='/sprache/' + encodeURIComponent(this.value) + '?from=settings'"
             style="
                 width:100%;
                 max-width:420px;
@@ -232,6 +231,13 @@
             {% endfor %}
 
         </select>
+
+        {% if lang in project_languages %}
+        <div class="translation-help">
+            <a href="https://github.com/DerRobin99/smart-drink-fridge/edit/main/translations/{{ lang }}.lang"
+               target="_blank" rel="noopener noreferrer">{{ t("improve_translation") }} <span aria-hidden="true">↗</span></a>
+        </div>
+        {% endif %}
 
         <div style="margin-top:22px;">
             <label for="theme-accent" style="
@@ -269,6 +275,7 @@
         </div>
     </div>
 
+        <h2>{{ t("home_assistant") }}</h2>
         <div style="
             display:flex;
             justify-content:space-between;

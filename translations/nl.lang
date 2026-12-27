@@ -1,10 +1,12 @@
+# Zelfs één woord verbeteren helpt. Wijzig alleen de tekst na het eerste gelijkteken (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Nederlands
 save_button=Opslaan
 settings_title=Instellingen
 product_stock=Voorraad
 
-
-app_title=
+app_title=Drankenkoelkast
 show_statistics=Statistieken weergeven
 add_barcode=Voeg streepjescode toe
 current_inventory=Huidige voorraad
@@ -74,6 +76,7 @@ not_found_manual=Niet gevonden. Productnaam kan handmatig worden ingevoerd.
 product_search_error=Fout bij het zoeken naar product.
 barcode_action=Actie
 language=Taal
+improve_translation=Vertaling verbeteren op GitHub
 german=Duits
 english=Engels
 backup=Back-up

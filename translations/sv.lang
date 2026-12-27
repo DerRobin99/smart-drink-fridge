@@ -1,10 +1,12 @@
+# Även en enda rättelse hjälper. Ändra bara texten efter det första likhetstecknet (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Svenska
 save_button=Spara
 settings_title=Inställningar
 product_stock=Lager
 
-
-app_title=
+app_title=Dryck Kylskåp
 show_statistics=Visa statistik
 add_barcode=Lägg till streckkod
 current_inventory=Aktuellt lager
@@ -74,6 +76,7 @@ not_found_manual=Hittade inte. Produktnamn kan anges manuellt.
 product_search_error=Fel vid sökning efter produkt.
 barcode_action=Åtgärd
 language=Språk
+improve_translation=Förbättra översättningen på GitHub
 german=tyska
 english=engelska
 backup=Säkerhetskopiering

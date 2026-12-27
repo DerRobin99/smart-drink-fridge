@@ -1,10 +1,12 @@
+# Tek bir düzeltme bile yardımcı olur. Yalnızca ilk eşittir işaretinden (=) sonraki metni değiştirin.
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Türkçe
 save_button=Kaydet
 settings_title=Ayarlar
 product_stock=Stok
 
-
-app_title=
+app_title=İçecek Buzdolabı
 show_statistics=İstatistikleri göster
 add_barcode=Barkod ekle
 current_inventory=Mevcut envanter
@@ -74,6 +76,7 @@ not_found_manual=Bulunamadı. Ürün adı manuel olarak girilebilir.
 product_search_error=Ürün aranırken hata oluştu.
 barcode_action=Eylem
 language=Dil
+improve_translation=GitHub’da çeviriyi iyileştir
 german=Almanca
 english=İngilizce
 backup=Yedekleme

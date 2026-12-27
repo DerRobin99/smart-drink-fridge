@@ -11,6 +11,12 @@ from utils.db import get_db
 
 class DemoTests(unittest.TestCase):
     def setUp(self):self.client=demo.app.test_client()
+    def test_language_preview(self):
+        response = self.client.get('/sprache/fr', follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request.path, '/')
+        self.assertIn(b'<html lang="fr"', response.data)
+
     def test_allowed_pages_and_banner(self):
         for path in ['/','/produkt/1','/statistik','/einstellungen','/einstellungen/inventur','/health','/static/app.css']:
             r=self.client.get(path)

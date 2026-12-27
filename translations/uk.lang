@@ -1,10 +1,12 @@
+# Навіть одна правка допоможе. Змінюйте лише текст після першого знака рівності (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Українська
 save_button=Зберегти
 settings_title=Налаштування
 product_stock=Запас
 
-
-app_title=
+app_title=Drink Fridge
 show_statistics=Показати статистику
 add_barcode=Додайте штрих-код
 current_inventory=Поточна інвентаризація
@@ -74,6 +76,7 @@ not_found_manual=Не знайдено. Назву продукту можна �
 product_search_error=Помилка під час пошуку товару.
 barcode_action=Дія
 language=Мова
+improve_translation=Покращити переклад на GitHub
 german=німецька
 english=англійська
 backup=Резервне копіювання

@@ -1,6 +1,6 @@
 # Smart Drink Fridge
 
-**English** · [Deutsch](README.de.md)
+**English** · [Deutsch](README.de.md) · [Help translate](translations/README.md) · [Contributors](CONTRIBUTORS.md)
 
 [![Download on the App Store](https://img.shields.io/badge/Download_on_the-App_Store-0D96F6?logo=apple&logoColor=white)](https://apps.apple.com/app/smart-drink-fridge/id6799288886)
 [![Latest Release](https://img.shields.io/github/v/release/DerRobin99/smart-drink-fridge?display_name=tag&sort=semver)](https://github.com/DerRobin99/smart-drink-fridge/releases/latest)
@@ -11,7 +11,7 @@
 
 Smart Drink Fridge is a self-hosted drink inventory system for Raspberry Pi and Docker. Scan a barcode when you take a bottle or can. Stock, history, statistics and shopping lists update automatically.
 
-[**Version 1.16.0**](https://github.com/DerRobin99/smart-drink-fridge/releases/tag/v1.16.0) · [Demo](https://fridge-demo.r-mueller.net/) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Upgrade guide](https://github.com/DerRobin99/smart-drink-fridge/wiki/Updates) · [Wiki](https://github.com/DerRobin99/smart-drink-fridge/wiki)
+[**Version 1.17.0**](https://github.com/DerRobin99/smart-drink-fridge/releases/tag/v1.17.0) · [Demo](https://fridge-demo.r-mueller.net/) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Upgrade guide](https://github.com/DerRobin99/smart-drink-fridge/wiki/Updates) · [Wiki](https://github.com/DerRobin99/smart-drink-fridge/wiki)
 
 [![Dashboard with stock levels for the kitchen, best-before dates and quick bookings](docs/images/dashboard.jpg)](docs/images/dashboard.jpg)
 
@@ -22,6 +22,14 @@ Smart Drink Fridge is a self-hosted drink inventory system for Raspberry Pi and 
 No installation or account required. Explore sample stock, book drinks and try a
 guided stocktake. All visitors share synthetic data which resets hourly.
 Administration and external integrations are disabled. Do not enter personal data.
+
+## First pull request? Fix one phrase
+
+Many translations started as AI drafts. If one of the 19 languages is your
+native language, we'd love your help making the app sound natural.
+[Choose your language](translations/README.md), try the demo and edit one
+label on GitHub. You can open a pull request directly from your browser.
+We [credit contributors](CONTRIBUTORS.md) with a link to each merged PR.
 
 ## Guided stocktake
 
@@ -128,7 +136,7 @@ location counts and keeps the overall total.
 
 ## Screenshots
 
-These screenshots show version 1.16.0 with sample inventory. Select any image to open it at full size.
+These screenshots show version 1.17.0 with sample inventory. Select any image to open it at full size.
 
 **Best-before dates and database settings**
 
@@ -226,7 +234,20 @@ service that opens the database directly. See the
 
 Smart Drink Fridge is actively maintained. Stable versions and release notes are published under [Releases](https://github.com/DerRobin99/smart-drink-fridge/releases); planned work is tracked in the [Roadmap](ROADMAP.md).
 
-Contributions and translation corrections are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), open an [issue](https://github.com/DerRobin99/smart-drink-fridge/issues), or start a [discussion](https://github.com/DerRobin99/smart-drink-fridge/discussions).
+Please submit community changes through a [pull request](CONTRIBUTING.md).
+Use [issues](https://github.com/DerRobin99/smart-drink-fridge/issues) for bug reports and [discussions](https://github.com/DerRobin99/smart-drink-fridge/discussions) for ideas.
+
+## Highlights from 1.17.0
+
+- **Settings → Language** now keeps the language selector in view and links
+  directly to the selected translation on GitHub. All 19 languages have a
+  [demo and an edit link](translations/README.md).
+- The web interface serves Fira Sans locally. Stock counts and dates use
+  equal-width digits. Long labels, barcode forms and tables fit smaller screens.
+- Spanish stock and movement labels now use inventory terminology.
+  Translation checks point to missing entries, duplicate keys and empty values.
+- No database migration is needed from 1.16.0. If you mount a translations
+  directory, merge the updated files with your local wording and reload the app.
 
 ## Highlights from 1.16.0
 
@@ -332,7 +353,8 @@ Run the service on a trusted private network or behind authenticated private acc
 
 ## License
 
-[MIT](LICENSE)
+The application uses the [MIT license](LICENSE). The bundled Fira Sans fonts
+use the [SIL Open Font License 1.1](static/fonts/fira-sans/OFL.txt).
 
 ## Optional usage statistics
 

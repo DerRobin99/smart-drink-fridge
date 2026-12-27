@@ -1,6 +1,7 @@
 """Regression tests for backup safety and consistent stock booking."""
 
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -217,6 +218,11 @@ try:
     style = admin_client.get('/static/app.css')
     assert style.status_code == 200 and style.mimetype == 'text/css'
     assert b'{{' not in style.data and b'.card' in style.data
+    fonts = re.findall(r'url\("([^"]+\.woff2)"\)', style.get_data(as_text=True))
+    assert fonts and all(path.startswith("fonts/fira-sans/") for path in fonts)
+    for path in fonts:
+        with admin_client.get("/static/" + path) as font:
+            assert font.status_code == 200 and font.data.startswith(b"wOF2")
     settings_html = admin_client.get('/einstellungen').get_data(as_text=True)
     assert '/static/app.css?v=' in settings_html
 

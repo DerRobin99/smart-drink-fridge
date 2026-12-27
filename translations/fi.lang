@@ -1,10 +1,12 @@
+# Yhdenkin sanan korjaaminen auttaa. Muokkaa vain ensimmäisen yhtäsuuruusmerkin (=) jälkeistä tekstiä.
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Suomi
 save_button=Tallenna
 settings_title=Asetukset
 product_stock=Osake
 
-
-app_title=
+app_title=Juomajääkaappi
 show_statistics=Näytä tilastot
 add_barcode=Lisää viivakoodi
 current_inventory=Nykyinen varasto
@@ -74,6 +76,7 @@ not_found_manual=Ei löydy. Tuotteen nimi voidaan syöttää manuaalisesti.
 product_search_error=Virhe haettaessa tuotetta.
 barcode_action=Toimi
 language=Kieli
+improve_translation=Paranna käännöstä GitHubissa
 german=saksa
 english=englanti
 backup=Varmuuskopio

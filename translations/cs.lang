@@ -1,10 +1,12 @@
+# Pomůže i oprava jediného slova. Upravujte pouze text za prvním znakem =.
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Čeština
 save_button=Uložit
 settings_title=Nastavení
 product_stock=Sklad
 
-
-app_title=
+app_title=Lednice na pití
 show_statistics=Zobrazit statistiky
 add_barcode=Přidejte čárový kód
 current_inventory=Aktuální inventář
@@ -74,6 +76,7 @@ not_found_manual=Nenalezeno. Název produktu lze zadat ručně.
 product_search_error=Chyba při hledání produktu.
 barcode_action=Akce
 language=Jazyk
+improve_translation=Vylepšit překlad na GitHubu
 german=německy
 english=anglicky
 backup=Záloha

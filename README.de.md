@@ -1,6 +1,6 @@
 # Smart Drink Fridge
 
-[English](README.md) · **Deutsch**
+[English](README.md) · **Deutsch** · [Beim Übersetzen helfen](translations/README.md) · [Mitwirkende](CONTRIBUTORS.md)
 
 [![Im App Store laden](https://img.shields.io/badge/Im_App_Store_laden-0D96F6?logo=apple&logoColor=white)](https://apps.apple.com/app/smart-drink-fridge/id6799288886)
 [![Aktuelle Version](https://img.shields.io/github/v/release/DerRobin99/smart-drink-fridge?display_name=tag&sort=semver)](https://github.com/DerRobin99/smart-drink-fridge/releases/latest)
@@ -11,7 +11,7 @@
 
 Mit Smart Drink Fridge verwaltest du deine Getränke auf deinem eigenen Server. Wenn du eine Flasche oder Dose entnimmst, scannst du den Barcode. Die Anwendung aktualisiert den Bestand, protokolliert die Buchung und berücksichtigt sie in der Statistik und auf der Einkaufsliste.
 
-[**Version 1.16.0**](https://github.com/DerRobin99/smart-drink-fridge/releases/tag/v1.16.0) · [Demo](https://fridge-demo.r-mueller.net/) · [Schnellstart](#schnellstart) · [Screenshots](#screenshots) · [Update-Anleitung](https://github.com/DerRobin99/smart-drink-fridge/wiki/Updates) · [Wiki](https://github.com/DerRobin99/smart-drink-fridge/wiki)
+[**Version 1.17.0**](https://github.com/DerRobin99/smart-drink-fridge/releases/tag/v1.17.0) · [Demo](https://fridge-demo.r-mueller.net/) · [Schnellstart](#schnellstart) · [Screenshots](#screenshots) · [Update-Anleitung](https://github.com/DerRobin99/smart-drink-fridge/wiki/Updates) · [Wiki](https://github.com/DerRobin99/smart-drink-fridge/wiki)
 
 [![Startseite mit Küchenbestand, MHD-Hinweisen und Schnellbuchungen](docs/images/de/dashboard.jpg)](docs/images/de/dashboard.jpg)
 
@@ -20,6 +20,10 @@ Mit Smart Drink Fridge verwaltest du deine Getränke auf deinem eigenen Server. 
 [**Live-Demo öffnen**](https://fridge-demo.r-mueller.net/)
 
 Du kannst ohne Installation und Konto Getränke buchen oder eine Inventur ausprobieren. Alle Besucher teilen sich denselben Beispieldatenbestand. Die Demo setzt ihn jede Stunde zurück. Verwaltungsfunktionen und externe Dienste sind deaktiviert. Gib dort keine persönlichen Daten ein.
+
+## Dein erster Pull Request? Ein Wort reicht
+
+Viele Übersetzungen stammen ursprünglich von einer KI. Ist deine Muttersprache unter den 19 Sprachen? Dann freuen wir uns, wenn du mal drüberschaust. [Wähle deine Sprache](translations/README.md), probiere die Demo aus und korrigiere einen Text direkt auf GitHub. Den Pull Request kannst du im Browser erstellen. Nach dem Zusammenführen verlinken wir dein Profil und deinen PR unter [Mitwirkende](CONTRIBUTORS.md).
 
 ## Inventur mit oder ohne Scanner
 
@@ -98,7 +102,7 @@ Wenn du Getränke aus dem Vorrat in den Kühlschrank stellst, nutze **Einstellun
 
 ## Screenshots
 
-Die Aufnahmen zeigen Version 1.16.0 mit Beispieldaten. Wähle ein Bild aus, um es in voller Größe zu öffnen.
+Die Aufnahmen zeigen Version 1.17.0 mit Beispieldaten. Wähle ein Bild aus, um es in voller Größe zu öffnen.
 
 **Mindesthaltbarkeit und Datenbankwechsel**
 
@@ -191,7 +195,14 @@ Die folgenden Anleitungen sind auf Englisch verfügbar.
 
 Smart Drink Fridge wird aktiv weiterentwickelt. Die [Releases](https://github.com/DerRobin99/smart-drink-fridge/releases) enthalten die veröffentlichten Versionen und ihre Änderungen. Die [Roadmap](ROADMAP.md) zeigt den Stand der weiteren Planung.
 
-Beiträge und Korrekturen an Übersetzungen sind willkommen. Lies die [Hinweise zur Mitarbeit](CONTRIBUTING.md), melde einen [Fehler](https://github.com/DerRobin99/smart-drink-fridge/issues) oder starte eine [Diskussion](https://github.com/DerRobin99/smart-drink-fridge/discussions).
+Bitte reiche Änderungen aus der Community per [Pull Request](CONTRIBUTING.md) ein. Fehler kannst du als [Issue](https://github.com/DerRobin99/smart-drink-fridge/issues) melden und Ideen in den [Diskussionen](https://github.com/DerRobin99/smart-drink-fridge/discussions) vorstellen.
+
+## Neu in 1.17.0
+
+- Unter **Einstellungen → Sprache** bleibt die Sprachauswahl nach dem Wechsel sichtbar. Über den Link darunter kannst du die passende Übersetzung direkt auf GitHub bearbeiten. Für alle 19 Sprachen gibt es [eine Demo und einen Bearbeitungslink](translations/README.md).
+- Die Weboberfläche lädt Fira Sans vom eigenen Server. Gleich breite Ziffern erleichtern den Vergleich von Beständen und Datumsangaben. Lange Beschriftungen, Barcodeformulare und Tabellen passen sich besser an kleine Bildschirme an.
+- Die spanischen Texte für Bestände und Buchungen sind überarbeitet. Bei Übersetzungsänderungen prüft GitHub fehlende Einträge, doppelte Schlüssel und leere Texte.
+- Beim Update von 1.16.0 ist keine Datenbankmigration nötig. Wenn du ein eigenes Übersetzungsverzeichnis einbindest, übernimm die neuen Texte und behalte deine lokalen Anpassungen. Lade danach die Oberfläche neu.
 
 ## Neu in 1.16.0
 
@@ -264,7 +275,8 @@ Betreibe den Dienst in einem vertrauenswürdigen privaten Netzwerk oder über ei
 
 ## Lizenz
 
-[MIT](LICENSE)
+Für die Anwendung gilt die [MIT-Lizenz](LICENSE). Die mitgelieferten Schriften
+von Fira Sans stehen unter der [SIL Open Font License 1.1](static/fonts/fira-sans/OFL.txt).
 
 ## Freiwillige Nutzungsstatistik
 

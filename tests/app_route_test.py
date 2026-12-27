@@ -213,6 +213,12 @@ try:
     )
     for language in ("de", "en", "fr", "invalid"):
         expect(client.get(f"/sprache/{language}"), 302)
+    switch = client.get("/sprache/fr?from=settings")
+    assert switch.location == "/einstellungen#language-settings"
+    french = client.get("/einstellungen").get_data(as_text=True)
+    assert 'href="https://github.com/DerRobin99/smart-drink-fridge/edit/main/translations/fr.lang"' in french
+    assert "improve_translation" not in french
+    assert client.get("/sprache/en?from=https://example.com").location == "/"
 
     # Deletion is protected while stock exists, then succeeds at zero stock.
     blocked_delete = client.post(f"/produkt/{product_id}/loeschen")

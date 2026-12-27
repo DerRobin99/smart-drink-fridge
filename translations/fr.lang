@@ -1,9 +1,12 @@
+# Même un seul mot corrigé nous aide. Modifiez uniquement le texte après le premier signe égal (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Français
 save_button=Enregistrer
 settings_title=Paramètres
 product_stock=Stock
 
-app_title=
+app_title=Réfrigérateur à boissons
 show_statistics=Afficher les statistiques
 add_barcode=Ajouter un code-barres
 current_inventory=Stock actuel
@@ -73,6 +76,7 @@ not_found_manual=Introuvable. Le nom du produit peut être saisi manuellement.
 product_search_error=Erreur lors de la recherche du produit.
 barcode_action=Action
 language=Langue
+improve_translation=Améliorer la traduction sur GitHub
 german=Allemand
 english=Anglais
 backup=Sauvegarde

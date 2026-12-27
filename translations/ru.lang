@@ -1,10 +1,12 @@
+# Даже одна правка поможет. Меняйте только текст после первого знака равенства (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Русский
 save_button=Сохранить
 settings_title=Настройки
 product_stock=Акции
 
-
-app_title=
+app_title=Питьевой холодильник
 show_statistics=Показать статистику
 add_barcode=Добавить штрих-код
 current_inventory=Текущий запас
@@ -74,6 +76,7 @@ not_found_manual=Не найден. Название продукта можно
 product_search_error=Ошибка при поиске товара.
 barcode_action=Действие
 language=Язык
+improve_translation=Улучшить перевод на GitHub
 german=немецкий
 english=английский
 backup=Резервное копирование

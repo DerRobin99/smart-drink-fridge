@@ -4,7 +4,7 @@ import re
 from contextlib import closing
 
 from flask import Blueprint, abort, flash, jsonify, redirect, request
-from translation import language_display_name, translate
+from translation import LANGUAGE_NAMES, language_display_name, translate
 from utils.render import get_language
 
 from backup import BACKUP_FREQUENCIES, backup_schedule, configured_backup_dir, list_backups
@@ -218,6 +218,7 @@ def create_settings_blueprint(
             show_empty_products=show_empty_products,
             backups=backups,
             backup_config=backup_config,
+            project_languages=LANGUAGE_NAMES,
             available_languages=[
                 (
                     code,

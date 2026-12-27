@@ -9,6 +9,16 @@
   explicit transfers for moving drinks between reserve storage and a fridge.
 - Optional weekly installation reports, disabled by default.
 
+## Included in [server 1.17.0](https://github.com/DerRobin99/smart-drink-fridge/releases/tag/v1.17.0)
+
+- Open the current language file on GitHub from Settings. The
+  [translation guide](translations/README.md) pairs every language with a
+  live demo and an edit link. Check translation files before building Docker.
+- Use locally served Fira Sans, align stock and date digits and adapt long
+  labels, barcode fields and wide tables to phone and tablet screens.
+- Correct Spanish inventory terms and [credit community contributors](CONTRIBUTORS.md)
+  with links to their merged pull requests.
+
 ## Included in [server 1.16.0](https://github.com/DerRobin99/smart-drink-fridge/releases/tag/v1.16.0)
 
 - Switch between SQLite, PostgreSQL and MariaDB from the admin settings.
@@ -56,6 +66,12 @@ Native app releases are managed separately.
   when a barcode is moved or removed.
 - Home Assistant list reconciliation, browser request protection, faster
   statistics and improved setup and mobile input validation.
+
+## Community review
+
+Native speakers can [review one label in their language](translations/README.md)
+or translate missing explanations of optional usage statistics. Even one
+correction is welcome as a pull request.
 
 ## Planned work
 

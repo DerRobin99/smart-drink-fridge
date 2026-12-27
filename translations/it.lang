@@ -1,10 +1,12 @@
+# Anche una sola correzione è utile. Modifica solo il testo dopo il primo segno di uguale (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Italiano
 save_button=Salva
 settings_title=Impostazioni
 product_stock=Magazzino
 
-
-app_title=
+app_title=Frigo per bevande
 show_statistics=Mostra statistiche
 add_barcode=Aggiungi codice a barre
 current_inventory=Inventario attuale
@@ -74,6 +76,7 @@ not_found_manual=Non trovato. Il nome del prodotto può essere inserito manualme
 product_search_error=Errore durante la ricerca del prodotto.
 barcode_action=Azione
 language=Lingua
+improve_translation=Migliora la traduzione su GitHub
 german=Tedesco
 english=Inglese
 backup=Backup

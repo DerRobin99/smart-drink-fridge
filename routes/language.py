@@ -16,8 +16,9 @@ def sprache(lang):
     if lang not in available_codes:
         lang = get_default_language()
 
-    response = safe_redirect(request.referrer)
-
+    # Keep the new language's edit link in view after switching in Settings.
+    target = "/einstellungen#language-settings" if request.args.get("from") == "settings" else request.referrer
+    response = safe_redirect(target)
 
     response.set_cookie(
         "lang",

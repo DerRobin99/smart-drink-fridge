@@ -1,10 +1,12 @@
+# Até a correção de uma palavra ajuda. Altere apenas o texto após o primeiro sinal de igual (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Português
 save_button=Salvar
 settings_title=Configurações
 product_stock=Estoque
 
-
-app_title=
+app_title=Geladeira para bebidas
 show_statistics=Mostrar estatísticas
 add_barcode=Adicionar código de barras
 current_inventory=Estoque atual
@@ -74,6 +76,7 @@ not_found_manual=Não encontrado. O nome do produto pode ser inserido manualment
 product_search_error=Erro ao procurar produto.
 barcode_action=Ação
 language=Idioma
+improve_translation=Melhorar a tradução no GitHub
 german=Alemão
 english=Inglês
 backup=Backup

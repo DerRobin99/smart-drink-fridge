@@ -1,10 +1,12 @@
+# Selv én rettelse hjelper. Endre bare teksten etter det første likhetstegnet (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Norsk
 save_button=Lagre
 settings_title=Innstillinger
 product_stock=Lager
 
-
-app_title=
+app_title=Drikkekjøleskap
 show_statistics=Vis statistikk
 add_barcode=Legg til strekkode
 current_inventory=Nåværende beholdning
@@ -74,6 +76,7 @@ not_found_manual=Ikke funnet. Produktnavn kan legges inn manuelt.
 product_search_error=Feil under søk etter produkt.
 barcode_action=Handling
 language=Språk
+improve_translation=Forbedre oversettelsen på GitHub
 german=tysk
 english=engelsk
 backup=Sikkerhetskopiering

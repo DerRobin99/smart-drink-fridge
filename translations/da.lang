@@ -1,10 +1,12 @@
+# Selv ét rettet ord hjælper. Ret kun teksten efter det første lighedstegn (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Dansk
 save_button=Gem
 settings_title=Indstillinger
 product_stock=Lager
 
-
-app_title=
+app_title=Drikkekøleskab
 show_statistics=Vis statistik
 add_barcode=Tilføj stregkode
 current_inventory=Nuværende beholdning
@@ -74,6 +76,7 @@ not_found_manual=Ikke fundet. Produktnavn kan indtastes manuelt.
 product_search_error=Fejl under søgning efter produkt.
 barcode_action=Handling
 language=Sprog
+improve_translation=Forbedr oversættelsen på GitHub
 german=tysk
 english=Engelsk
 backup=Sikkerhedskopiering

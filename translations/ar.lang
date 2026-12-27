@@ -1,10 +1,12 @@
+# حتى تصحيح كلمة واحدة يساعدنا. عدّل النص بعد أول علامة = فقط.
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=العربية
 save_button=حفظ
 settings_title=الإعدادات
 product_stock=المخزون
 
-
-app_title=
+app_title=ثلاجة المشروبات
 show_statistics=عرض الإحصائيات
 add_barcode=إضافة الباركود
 current_inventory=المخزون الحالي
@@ -74,6 +76,7 @@ not_found_manual=غير موجود. يمكن إدخال اسم المنتج يد
 product_search_error=حدث خطأ أثناء البحث عن المنتج.
 barcode_action=العمل
 language=اللغة
+improve_translation=ساهم في تحسين الترجمة على GitHub
 german=الألمانية
 english=الإنجليزية
 backup=النسخ الاحتياطي

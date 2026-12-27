@@ -1,10 +1,12 @@
+# Scho mat enger Korrektur hëllefs du eis. Änner just den Text nom éischte Gläichheetszeechen (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Lëtzebuergesch
 save_button=Späicheren
 settings_title=Astellungen
 product_stock=Stock
 
-
-app_title=
+app_title=Gedrénks Frigo
 show_statistics=Statistiken weisen
 add_barcode=Barcode dobäisetzen
 current_inventory=Aktuellen Inventar
@@ -74,6 +76,7 @@ not_found_manual=Net fonnt. Produit Numm kann manuell aginn ginn.
 product_search_error=Feeler beim Sich no Produkt.
 barcode_action=Aktioun
 language=Sprooch
+improve_translation=Iwwersetzung op GitHub verbesseren
 german=Däitsch
 english=Englesch
 backup=Backup

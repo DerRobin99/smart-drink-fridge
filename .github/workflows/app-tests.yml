@@ -25,6 +25,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check translation files
+        run: python3 tests/translation_languages_test.py
+
       - name: Validate Docker Compose timezones
         run: |
           cp .env.example .env

@@ -1,3 +1,85 @@
+/* Fira Sans from @fontsource/fira-sans 6.0.1. See fonts/fira-sans/OFL.txt. */
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-400.woff2") format("woff2");
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 500;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-500.woff2") format("woff2");
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 600;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-600.woff2") format("woff2");
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 700;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-700.woff2") format("woff2");
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-ext-400.woff2") format("woff2");
+    unicode-range: U+0100-0130, U+0132-0151, U+0154-02AF, U+1E00-1EFF, U+20BD;
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 500;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-ext-500.woff2") format("woff2");
+    unicode-range: U+0100-0130, U+0132-0151, U+0154-02AF, U+1E00-1EFF, U+20BD;
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 600;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-ext-600.woff2") format("woff2");
+    unicode-range: U+0100-0130, U+0132-0151, U+0154-02AF, U+1E00-1EFF, U+20BD;
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 700;
+    font-display: swap;
+    src: url("fonts/fira-sans/latin-ext-700.woff2") format("woff2");
+    unicode-range: U+0100-0130, U+0132-0151, U+0154-02AF, U+1E00-1EFF, U+20BD;
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/fira-sans/cyrillic-400.woff2") format("woff2");
+    unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 500;
+    font-display: swap;
+    src: url("fonts/fira-sans/cyrillic-500.woff2") format("woff2");
+    unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 600;
+    font-display: swap;
+    src: url("fonts/fira-sans/cyrillic-600.woff2") format("woff2");
+    unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+    font-family: "Fira Sans";
+    font-weight: 700;
+    font-display: swap;
+    src: url("fonts/fira-sans/cyrillic-700.woff2") format("woff2");
+    unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
 * {
             box-sizing: border-box;
         }
@@ -8,7 +90,6 @@
         }
 
         body {
-            font-family: Arial, sans-serif;
             background: #111827;
             color: white;
             width: 100%;
@@ -72,11 +153,6 @@
             background: #374151;
             padding: 15px;
             border-radius: 10px;
-        }
-
-        .stat-zahl {
-            font-size: 28px;
-            font-weight: bold;
         }
 
         table {
@@ -194,26 +270,48 @@
         }
 
         body {
-            font-family: Inter, ui-sans-serif, system-ui, -apple-system,
-                         BlinkMacSystemFont, "Segoe UI", sans-serif;
+            font-family: "Fira Sans", system-ui, sans-serif;
+            font-size: 17px;
+            line-height: 1.35;
             background: transparent;
             color: var(--text);
             max-width: 1180px;
             padding-top: 104px;
         }
 
-        h1, h2, h3 {
-            letter-spacing: -.025em;
+        input, select, textarea {
+            font-family: inherit;
+            font-size: 1rem;
+        }
+
+        strong {
+            font-weight: 500;
+        }
+
+        @media (min-width: 701px) {
+            #language-settings { scroll-margin-top: 104px; }
+        }
+
+        .translation-help {
+            margin-top: 8px;
+            font-size: .925rem;
+        }
+
+        h1, h2, h3, .app-brand {
+            font-weight: 500;
+            letter-spacing: -.012em;
         }
 
         h1 {
             color: var(--text);
-            font-size: clamp(2rem, 5vw, 3.4rem);
-            line-height: 1.05;
+            font-size: clamp(2rem, 4vw, 2.875rem);
+            line-height: 1.11;
             margin: 0 0 28px;
         }
 
         h2 {
+            font-size: 1.56rem;
+            line-height: 1.2;
             margin-top: 0;
         }
 
@@ -251,7 +349,7 @@
             align-items: center;
             gap: 11px;
             color: var(--text);
-            font-weight: 800;
+            font-size: 18px;
             white-space: nowrap;
         }
 
@@ -283,8 +381,8 @@
             padding: 10px 8px;
             border-radius: 12px;
             color: var(--muted);
-            font-size: 13px;
-            font-weight: 700;
+            font-size: 14px;
+            font-weight: 500;
         }
 
         .nav-short {
@@ -306,7 +404,7 @@
         @media (min-width: 701px) and (max-width: 990px) {
             .app-brand span { display: none; }
             .app-nav { flex: 1; justify-content: space-evenly; }
-            .app-nav a { flex-direction: column; padding: 6px 4px; font-size: 13px; }
+            .app-nav a { flex-direction: column; padding: 6px 4px; }
         }
 
         .app-nav a.active {
@@ -337,10 +435,9 @@
 
         .eyebrow {
             color: var(--accent);
-            font-size: 12px;
-            font-weight: 800;
-            letter-spacing: .14em;
-            text-transform: uppercase;
+            font-size: 14px;
+            font-weight: 500;
+            letter-spacing: .015em;
             margin-bottom: 9px;
         }
 
@@ -350,6 +447,7 @@
 
         .page-hero p {
             margin: 0;
+            line-height: 1.48;
             max-width: 620px;
         }
 
@@ -368,6 +466,11 @@
             box-shadow: var(--shadow);
         }
 
+        .card label {
+            hyphens: auto;
+            overflow-wrap: anywhere;
+        }
+
         .stats {
             grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
             gap: 14px;
@@ -376,6 +479,7 @@
         .stat {
             position: relative;
             overflow: hidden;
+            overflow-wrap: anywhere;
             min-height: 128px;
             padding: 20px;
             background: linear-gradient(145deg, var(--surface-strong), rgba(21,42,67,.72));
@@ -397,15 +501,18 @@
 
         .stat-label {
             color: var(--muted);
-            font-size: 13px;
-            font-weight: 700;
+            font-size: 14px;
+            font-weight: 500;
         }
 
         .stat-zahl {
             margin: 8px 0 3px;
             color: var(--text);
             font-size: 34px;
-            letter-spacing: -.04em;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums lining-nums;
+            letter-spacing: -.01em;
+            line-height: 1.1;
         }
 
         .product-grid {
@@ -448,9 +555,9 @@
             object-fit: contain;
         }
 
-        .checkout-name {
-            font-size: 1.15rem;
-            font-weight: 850;
+        .checkout-name, .product-title {
+            font-size: 19px;
+            font-weight: 500;
         }
 
         .checkout-card .stock-pill {
@@ -498,8 +605,6 @@
 
         .product-title {
             color: var(--text);
-            font-size: 18px;
-            font-weight: 800;
             overflow-wrap: anywhere;
         }
 
@@ -517,8 +622,9 @@
             text-align: center;
             background: rgba(52,211,153,.13);
             color: #86efac;
-            font-size: 20px;
-            font-weight: 900;
+            font-size: 19px;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums lining-nums;
         }
 
         .stock-pill.low {
@@ -554,6 +660,14 @@
             margin-top: auto;
         }
 
+        .product-footer > a {
+            font-size: 1rem;
+        }
+
+        @media (min-width: 1100px) {
+            .product-footer > a { white-space: nowrap; }
+        }
+
         .product-actions {
             display: flex;
             flex-wrap: wrap;
@@ -583,7 +697,7 @@
             padding: 10px 15px;
             border-radius: 12px;
             font-family: inherit;
-            font-weight: 750;
+            font-weight: 500;
             transition: transform .15s ease, filter .15s ease;
         }
 
@@ -725,7 +839,7 @@
                 gap: 3px;
                 min-width: 0;
                 padding: 8px 1px;
-                font-size: 10px;
+                font-size: 11px;
             }
 
             .nav-icon {
@@ -750,6 +864,10 @@
             .stat {
                 min-height: 116px;
                 padding: 16px;
+            }
+
+            .stat-label {
+                font-size: 13px;
             }
 
             .stat-zahl {
@@ -789,12 +907,11 @@
             }
 
             h1 {
-                font-size: 30px;
                 margin: 20px 0 24px;
             }
 
             h2 {
-                font-size: 23px;
+                font-size: 1.38rem;
                 margin-top: 0;
             }
 
@@ -814,7 +931,10 @@
                 border-radius: 16px;
                 overflow-x: hidden;
             }
+        }
 
+        /* Nine-column histories and editable barcode rows need room on tablets. */
+        @media (max-width: 1140px) {
             .responsive-table,
             .responsive-table tbody {
                 display: block;
@@ -880,6 +1000,13 @@
                 font-size: 22px;
             }
 
+            .responsive-table :is(input, select) {
+                max-width: 100%;
+                margin-inline: 0;
+            }
+        }
+
+        @media (max-width: 700px) {
             input,
             select,
             textarea {
@@ -983,9 +1110,10 @@
     display: inline-block;
     padding: 5px 10px;
     color: #b7cde4;
-    font-size: .85rem;
+    font-size: 14px;
     line-height: 1.4;
-    font-weight: 700;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums lining-nums;
     border-radius: 12px;
     background: var(--surface-soft);
 }
@@ -1080,7 +1208,7 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    font-weight: 700;
+    font-weight: 500;
     padding: 14px;
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1089,7 +1217,7 @@
 .date-strip > a:first-child { margin-inline-end: auto; }
 @media (max-width: 700px) {
     .date-strip > a:first-child { flex-basis: 100%; }
-    .date-strip .date-badge { font-size: .79rem; }
+    .date-strip .date-badge { font-size: 13px; }
     .work-row label:has(select[name=reason]),
     .work-row label:has(select[name^=product_id_]) { flex-basis: 100%; }
     .work-row label:has(input[type=date]) { flex-basis: 10rem; }

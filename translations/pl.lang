@@ -1,10 +1,12 @@
+# Nawet jedna poprawka pomaga. Zmień tylko tekst po pierwszym znaku równości (=).
+# GitHub · Commit changes… → Propose changes → Create pull request
+
 language_name=Polski
 save_button=Zapisz
 settings_title=Ustawienia
 product_stock=Magazyn
 
-
-app_title=
+app_title=Lodówka z napojami
 show_statistics=Pokaż statystyki
 add_barcode=Dodaj kod kreskowy
 current_inventory=Aktualny stan magazynowy
@@ -74,6 +76,7 @@ not_found_manual=Nie znaleziono. Nazwę produktu można wprowadzić ręcznie.
 product_search_error=Błąd podczas wyszukiwania produktu.
 barcode_action=Akcja
 language=Język
+improve_translation=Popraw tłumaczenie na GitHubie
 german=Niemiecki
 english=Angielski
 backup=Kopia zapasowa
