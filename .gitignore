@@ -98,3 +98,8 @@ secrets/
 id_rsa*
 id_ed25519*
 app.py.before-*
+
+**/scan-feedback.*
+
+*.storage/
+*.storage.lock

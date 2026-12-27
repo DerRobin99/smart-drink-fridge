@@ -1,0 +1,101 @@
+{% include "fragments/page_start.html" %}
+<div class="page-hero">
+    <div><div class="eyebrow">{{ t("checkout") }} · {{ booking_location.location_name }}</div>
+        <h1>{{ t('cart' if basket else 'choose_your_drink') }}</h1>
+        <p>{{ t('cart_hint' if basket else 'checkout_description') }}</p>
+    </div>
+    {% if not cart %}<a class="button filter" href="{{ '/checkout' if basket else '/checkout?basket=1' }}">{{ t('choose_your_drink' if basket else 'cart') }}</a>{% endif %}
+    <a class="button filter" href="/dashboard">{{ t("open_dashboard") }}</a>
+</div>
+{% for category,message in get_flashed_messages(with_categories=true) %}
+<div class="{{ 'error-message' if category == 'error' else 'success-message' }}" role="status">{{ message }}</div>
+{% endfor %}
+{% if not cart %}{% include 'fragments/location_picker.html' %}{% endif %}
+{% if basket %}
+    {% if cart %}
+    <div class="card mode-active" data-watch="/checkout/scanner" data-edit="{{ edit }}">
+        <form class="work-row" method="post" action="/checkout/scanner">
+            <input type="hidden" name="cart" value="{{ cart.token }}">
+            <strong>{{ cart.scanner_id }} · {{ current_user.name }}</strong>
+            <time data-countdown="{{ cart.expires_at }}"></time>
+            <button type="submit" class="filter" name="action" value="cancel">{{ t('cancel_cart') }}</button>
+        </form>
+        <a hidden class="pending" href="/checkout?basket=1">{{ t('scan_updated') }}</a>
+    </div>
+    {% elif scanners %}
+    <details class="card">
+        <summary>{{ t('bind_scanner') }}</summary>
+        <p>{{ t('cart_login') }}</p>
+        <form method="post" action="/checkout/scanner" class="work-row">
+            <input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">
+            <label>{{ t('scanner_name') }}<select name="scanner" required>
+                {% for s in scanners %}<option value="{{ s.scanner_id }}">{{ s.name }}</option>{% endfor %}
+            </select></label>
+            <button type="submit" class="filter">{{ t('bind_scanner') }}</button>
+        </form>
+    </details>
+    {% endif %}
+    <form method="post" action="/checkout/cart" id="basket" autocomplete="off">
+    <input type="hidden" name="request_id" value="{{ request_id }}">
+    <input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">
+    {% if cart %}<input type="hidden" name="cart" value="{{ cart.token }}"><input type="hidden" name="edit" value="{{ edit }}">{% endif %}
+{% endif %}
+<div class="checkout-grid">
+{% for product in products %}
+    {% set logo = brand_logo(product.marke) %}
+    <article class="checkout-card">
+        <div class="checkout-image">
+            {% if logo %}
+            <img src="{{ logo }}" alt="" loading="lazy"
+                data-fallback="{{ product.name[:1]|upper }}"
+                onerror="this.replaceWith(document.createTextNode(this.dataset.fallback))">
+            {% else %}{{ product.name[:1]|upper }}{% endif %}
+        </div>
+        <div class="checkout-name">{{ product.name }}</div>
+        <div class="product-meta">{{ product.marke or t("without_brand") }}{% if product.verpackungsinfo %} · {{ product.verpackungsinfo }}{% endif %}</div>
+        <div class="stock-pill {% if product.bestand <= product.mindestbestand %}low{% endif %}">
+            {{ product.bestand }} {{ t("in_stock") }}
+        </div>
+        {% if product.next_date %}
+        {% set status = date_status(product.next_date) %}
+        <a class="date-badge {{ status }}" href="/mhd?product_id={{ product.id }}&amp;location_id={{ booking_location.location_id }}">
+            {{ t('date_short') }} · {{ format_day(product.next_date) }}
+            {% if status == 'past_date' %} · {{ t(status) }}{% endif %}
+        </a>
+        {% endif %}
+        {% if product.bestand == 0 and not basket %}
+            <span class="product-meta">{{ t('not_enough_stock') }}</span>
+        {% elif basket %}
+            <label>{{ t('quantity') }}<input type="number" inputmode="numeric" name="qty_{{ product.id }}" min="0"
+                max="{{ [100,product.bestand]|min }}" value="{{ items.get(product.id|string,0) }}"></label>
+        {% else %}
+        <form method="post" action="/checkout/remove" class="checkout-form">
+            <input type="hidden" name="product_id" value="{{ product.id }}">
+            <input type="hidden" name="request_id" value="{{ request_id }}-{{ product.id }}">
+            <input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">
+            <label>{{ t("quantity") }}
+                <select name="quantity">
+                {% for amount in range(1, ([product.bestand, 10]|min) + 1) %}
+                    <option value="{{ amount }}">{{ amount }}</option>
+                {% endfor %}
+                </select>
+            </label>
+            <button class="minus" type="submit">{{ t("take_drink") }}</button>
+        </form>
+        {% endif %}
+    </article>
+{% else %}
+    <div class="empty-state">{{ t("no_drinks_available") }}</div>
+{% endfor %}
+</div>
+{% if basket %}
+    <div class="work-row cart-total">
+        <strong>{{ current_user.name }} · {{ booking_location.location_name }}</strong>
+        <output></output>
+        <button class="plus" type="submit">{{ t('confirm_cart') }}</button>
+        {% if not cart %}<a href="/checkout">{{ t('cancel_cart') }}</a>{% endif %}
+    </div>
+    </form>
+    <script src="{{ url_for('static',filename='live-scan.js',v=current_version) }}" defer></script>
+{% endif %}
+</body></html>

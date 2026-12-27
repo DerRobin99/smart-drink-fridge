@@ -10,6 +10,8 @@ sys.path.insert(0, "/app")
 database_file = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 database_file.close()
 os.environ["DATABASE_PATH"] = database_file.name
+feedback_dir = tempfile.TemporaryDirectory()
+os.environ["SCANNER_DATA_DIR"] = feedback_dir.name
 os.environ.setdefault("SECRET_KEY", "ci-scanner-test-secret")
 
 
@@ -67,7 +69,7 @@ try:
     assert "out_of_stock" in notifications
     assert scanner_booking.book_barcode("restock", buzzer) is True
     assert "restocked" in notifications
-    assert buzzer.events.count("on") == 3
+    assert buzzer.events.count("on") == 3 * 3 + 3  # three rejected scans, three successes
 
     conn = sqlite3.connect(database_file.name)
     assert conn.execute("SELECT bestand FROM produkte WHERE id = 1").fetchone()[0] == 0
@@ -107,6 +109,13 @@ try:
     ).fetchone()[0]
     assert selected == ""
     conn.close()
+
+    # Feedback failure after a commit cannot change the booking result.
+    from unittest.mock import patch
+    with patch.object(scanner_booking, "_beep", side_effect=OSError("test buzzer disconnected")), \
+            patch.object(scanner_booking.logging.Logger, "exception") as reported:
+        scanner_booking._feedback({"ok": True}, buzzer)
+        reported.assert_called_once()
 
     print("All scanner booking tests passed.")
 finally:

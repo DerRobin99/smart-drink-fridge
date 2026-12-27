@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, "/app")
 database_file = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -72,6 +73,10 @@ try:
         },
     )
     assert response.status_code == 302
+    # Simulate another tab which passed the first check before setup committed.
+    with patch.object(setup_routes, "setup_complete", return_value=False):
+        duplicate = client.post("/setup/complete", data={**admin, "admin_login": "late-admin"})
+        assert duplicate.status_code == 302 and duplicate.location == "/"
     conn = sqlite3.connect(database_file.name)
     settings = dict(conn.execute(
         "SELECT schluessel, wert FROM einstellungen WHERE schluessel IN "
@@ -85,6 +90,10 @@ try:
     }
     assert conn.execute("SELECT COUNT(*) FROM benutzer WHERE rolle='admin'").fetchone()[0] == 1
     assert conn.execute("SELECT bestand FROM produkte WHERE name='Setup Cola'").fetchone()[0] == 6
+    from utils.notifications import decrypt_secret
+    stored = dict(conn.execute("SELECT schluessel,wert FROM einstellungen"))
+    assert not stored.get("ha_token")
+    assert decrypt_secret(stored["ha_token_encrypted"]) == "ha-token"
     conn.close()
     assert client.get("/setup").status_code == 302
     assert client.post("/setup/test/scanner").status_code == 404

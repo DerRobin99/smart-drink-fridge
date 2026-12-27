@@ -1,12 +1,6 @@
-import sqlite3
+from database import get_db_connection as get_db
 
-from database import DB
-
-
-def get_db():
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
-    return conn
+__all__ = ["get_db", "link_legacy_barcode_bookings"]
 
 
 def link_legacy_barcode_bookings(conn, ean, product_id):

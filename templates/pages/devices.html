@@ -1,0 +1,21 @@
+{% include "fragments/page_start.html" %}
+<a href="/konto">← {{ t('user') }}</a>
+<div class="page-hero"><div><h1>{{ t('app_devices') }}</h1><p>{{ t('app_devices_hint') }}</p></div></div>
+{% for device in devices %}
+<section class="card">
+    <strong>#{{ device.id }} · {{ t('last_contact') }} {{ device.zuletzt_verwendet or '—' }}</strong>
+    <p class="product-meta">{{ t('registered_utc') }} {{ device.erstellt_am }}</p>
+    <form method="post" class="work-row">
+        <input type="hidden" name="device" value="{{ device.id }}">
+        <label>{{ t('name') }} <input name="label" maxlength="64" value="{{ device.device_label or '' }}"></label>
+        <label>{{ t('location') }}
+            <select name="location_id">
+                <option value="">{{ t('default_location') }}</option>
+                {% for l in locations %}<option value="{{ l.id }}" {% if l.id == device.location_id %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
+            </select>
+        </label>
+        <button type="submit">{{ t('save_changes') }}</button>
+    </form>
+</section>
+{% else %}<p class="card">{{ t('no_results') }}</p>{% endfor %}
+</body></html>

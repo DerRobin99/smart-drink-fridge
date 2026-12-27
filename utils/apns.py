@@ -9,6 +9,7 @@ import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from utils.auth import ACCOUNTS_SQL
 from utils.db import get_db
 
 
@@ -60,7 +61,14 @@ def send_mobile_push(event, title, message, user_id=None):
 
     conn = get_db()
     try:
-        where = f"aktiviert=1 AND benachrichtigungen_aktiv=1 AND {preference}=1"
+        where = f"""aktiviert=1 AND benachrichtigungen_aktiv=1 AND {preference}=1
+                    AND {ACCOUNTS_SQL}
+                    AND EXISTS (
+                        SELECT 1 FROM mobile_api_tokens t JOIN benutzer u ON u.id=t.benutzer_id
+                        WHERE u.aktiv=1 AND t.benutzer_id=mobile_push_devices.benutzer_id
+                        AND (mobile_push_devices.api_token_id IS NULL OR t.id=mobile_push_devices.api_token_id)
+                        AND t.widerrufen_am IS NULL
+                    )"""
         params = []
         if user_id is not None:
             where += " AND benutzer_id=?"
@@ -69,6 +77,8 @@ def send_mobile_push(event, title, message, user_id=None):
             f"SELECT id,device_token,environment FROM mobile_push_devices WHERE {where}",
             params,
         ).fetchall()
+        if not devices:
+            return {"sent": 0, "failed": 0, "reason": "no_recipients"}
         bundle_id = os.environ.get("APNS_BUNDLE_ID", "de.derrobin99.smartdrinkfridge").strip()
         payload = {"aps": {"alert": {"title": str(title)[:120], "body": str(message)[:1000]}, "sound": "default"}, "event": event}
         headers = {"authorization": f"bearer {_provider_token()}", "apns-topic": bundle_id, "apns-push-type": "alert", "apns-priority": "10"}

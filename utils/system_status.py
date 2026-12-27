@@ -1,10 +1,14 @@
+from contextlib import closing
 import os
+import sqlite3
 import platform
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
 from docker_update import docker_request
+from utils.storage import open_profile
+from utils.storage.selection import lock, selected
 
 
 def _format_bytes(value):
@@ -84,10 +88,22 @@ def _disk_status():
 
 
 def _database_status():
-    path = os.getenv("DATABASE_PATH", "/data/getraenke.db")
+    anchor = os.getenv("DATABASE_PATH", "/data/getraenke.db")
+    path = anchor
     try:
-        size = Path(path).stat().st_size
-    except OSError:
+        with lock(anchor) as handle:
+            profile = selected(anchor, handle)
+            if profile.engine == "sqlite":
+                path = str(profile.path(anchor))
+                size = Path(path).stat().st_size
+            else:
+                path = profile.label
+                with closing(open_profile(anchor, profile)) as db:
+                    sql = ("SELECT pg_database_size(current_database())" if db.postgres else
+                           "SELECT SUM(data_length+index_length) FROM information_schema.tables "
+                           "WHERE table_schema=DATABASE()")
+                    size = db.run(sql).fetchone()[0]
+    except (OSError, sqlite3.Error):
         return {"path": path, "size": None}
     return {"path": path, "size": _format_bytes(size)}
 

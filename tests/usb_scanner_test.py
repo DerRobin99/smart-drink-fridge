@@ -43,6 +43,11 @@ assert usb_scanner.session_key({
     "user": {"id": 7},
 }) == (7, None)
 assert usb_scanner.session_key({"accounts_enabled": False, "user_required": False}) == "ungated"
+assert usb_scanner.observed_session({"accounts_enabled": False}) is None
+assert usb_scanner.observed_session({"accounts_enabled": True, "user_required": False}) == (0, 0)
+assert usb_scanner.observed_session({
+    "accounts_enabled": True, "user_required": False, "user": {"id": 8}, "user_expires_at": 123,
+}) == (8, 123)
 
 with tempfile.TemporaryDirectory() as directory:
     device = os.path.join(directory, "scanner-event-kbd")
@@ -95,14 +100,14 @@ class FakeConnection:
         if "FROM einstellungen" in query:
             rows = [{"schluessel": key, "wert": value} for key, value in self.settings.items()]
             return type("Result", (), {"fetchall": lambda self: rows})()
-        user = self.user
+        user = None if "FROM scan_modes" in query else self.user
         return type("Result", (), {"fetchone": lambda self: user})()
 
     def close(self):
         self.closed = True
 
 
-original_connect = usb_scanner.sqlite3.connect
+original_connect = usb_scanner.get_db_connection
 try:
     connection = FakeConnection({
         "benutzerkonten_aktiv": "true",
@@ -110,7 +115,7 @@ try:
         "aktiver_scanner_benutzer": "7",
         "aktiver_scanner_benutzer_bis": "200",
     }, {"id": 7, "name": "Robin"})
-    usb_scanner.sqlite3.connect = lambda _path: connection
+    usb_scanner.get_db_connection = lambda: connection
     state = usb_scanner.local_user_state(now=100)
     assert state["user"] == {"id": 7, "name": "Robin"}
     assert state["user_expires_at"] == 200
@@ -122,23 +127,23 @@ try:
         "aktiver_scanner_benutzer": "invalid",
         "aktiver_scanner_benutzer_bis": "invalid",
     })
-    usb_scanner.sqlite3.connect = lambda _path: connection
+    usb_scanner.get_db_connection = lambda: connection
     assert usb_scanner.local_user_state(now=100)["user"] is None
 finally:
-    usb_scanner.sqlite3.connect = original_connect
+    usb_scanner.get_db_connection = original_connect
 
-original_server_url = usb_scanner.server_url
+original_remote_enabled = usb_scanner.remote_enabled
 original_remote_state = usb_scanner.remote_display_state
 original_local_state = usb_scanner.local_user_state
 try:
-    usb_scanner.server_url = lambda: "https://fridge.example.net"
-    usb_scanner.remote_display_state = lambda: {"user": {"id": 9}}
+    usb_scanner.remote_enabled = lambda: "https://fridge.example.net"
+    usb_scanner.remote_display_state = lambda **_: {"user": {"id": 9}}
     assert usb_scanner.user_state()["user"]["id"] == 9
-    usb_scanner.server_url = lambda: ""
+    usb_scanner.remote_enabled = lambda: ""
     usb_scanner.local_user_state = lambda: {"user": None}
     assert usb_scanner.user_state()["user"] is None
 finally:
-    usb_scanner.server_url = original_server_url
+    usb_scanner.remote_enabled = original_remote_enabled
     usb_scanner.remote_display_state = original_remote_state
     usb_scanner.local_user_state = original_local_state
 
@@ -198,7 +203,7 @@ def exercise_run(barcode, successful=True, remote=False, scan_error=None):
     states = iter([active])
     statuses = []
     usb_scanner.Buzzer = FakeBuzzer
-    usb_scanner.server_url = lambda: "https://fridge.example.net" if remote else ""
+    usb_scanner.remote_enabled = lambda: "https://fridge.example.net" if remote else ""
     usb_scanner.init_db = lambda: None
     usb_scanner.publish_local_scanner = lambda: None
     usb_scanner.write_status = lambda **values: statuses.append(values)
@@ -207,8 +212,6 @@ def exercise_run(barcode, successful=True, remote=False, scan_error=None):
     usb_scanner.find_device = lambda: "/dev/input/scanner"
     usb_scanner.book_barcode = lambda ean, buzzer=None: successful
     usb_scanner.read_status = lambda: {"running": True}
-    usb_scanner.publish_diagnostics = lambda _status: None
-    usb_scanner.poll_command = lambda: None
     if scan_error:
         usb_scanner.read_one_barcode = lambda *_args: (_ for _ in ()).throw(scan_error)
         usb_scanner.time.sleep = lambda _seconds: (_ for _ in ()).throw(KeyboardInterrupt())
@@ -224,9 +227,9 @@ def exercise_run(barcode, successful=True, remote=False, scan_error=None):
 
 
 originals = {name: getattr(usb_scanner, name) for name in (
-    "Buzzer", "server_url", "init_db", "publish_local_scanner", "write_status",
+    "Buzzer", "remote_enabled", "init_db", "publish_local_scanner", "write_status",
     "consume_command", "user_state", "find_device", "book_barcode",
-    "read_status", "publish_diagnostics", "poll_command", "read_one_barcode",
+    "EdgeSync", "read_one_barcode",
     "_beep",
 )}
 original_sleep = usb_scanner.time.sleep
@@ -248,7 +251,7 @@ try:
     for barcode, success in (("12345678", True), ("87654321", False), (None, True)):
         statuses = []
         usb_scanner.Buzzer = FakeBuzzer
-        usb_scanner.server_url = lambda: ""
+        usb_scanner.remote_enabled = lambda: ""
         usb_scanner.init_db = lambda: None
         usb_scanner.publish_local_scanner = lambda: None
         usb_scanner.write_status = lambda **values: statuses.append(values)
@@ -256,14 +259,14 @@ try:
         usb_scanner.user_state = stop_after_first([active_state, active_state] if barcode else [active_state])
         usb_scanner.find_device = lambda: "/dev/input/scanner"
         usb_scanner.read_one_barcode = lambda *_args, value=barcode: value
-        usb_scanner.book_barcode = lambda _ean, buzzer=None, value=success, expected_session=None: value
+        usb_scanner.book_barcode = lambda _ean, buzzer=None, value=success, **kwargs: value
         usb_scanner.run()
         assert statuses[-1]["running"] is False
 
     blocked_statuses = []
     blocked_beeps = []
     usb_scanner.Buzzer = FakeBuzzer
-    usb_scanner.server_url = lambda: ""
+    usb_scanner.remote_enabled = lambda: ""
     usb_scanner.init_db = lambda: None
     usb_scanner.publish_local_scanner = lambda: None
     usb_scanner.write_status = lambda **values: blocked_statuses.append(values)
@@ -277,6 +280,36 @@ try:
     usb_scanner.run()
     assert blocked_beeps == [(3, 0.18)]
     assert any(item.get("last_blocked_ean") == "12345678" for item in blocked_statuses)
+
+    # A local USB scanner must remain discoverable even when waiting for input.
+    from unittest.mock import patch
+    beats = []
+    usb_scanner.publish_local_scanner = lambda: beats.append(True)
+    usb_scanner.read_one_barcode = lambda *_args: None
+    usb_scanner.user_state = stop_after_first([active_state, active_state, active_state])
+    with patch.object(usb_scanner.time, "monotonic", side_effect=[100, 100, 101, 131, 131, 132]):
+        usb_scanner.run()
+    assert len(beats) == 2
+
+    # A different draft of the same kind must not receive the previous user's input.
+    readings = []
+    usb_scanner.user_state = stop_after_first([
+        {**active_state, "scan_mode": "stocktake", "mode_token": "old"},
+        {**active_state, "scan_mode": "stocktake", "mode_token": "new"},
+    ])
+    usb_scanner.read_one_barcode = lambda *_args: "12345678"
+    usb_scanner.book_barcode = lambda ean, **kwargs: readings.append(ean)
+    usb_scanner.run()
+    assert not readings
+    assert usb_scanner.session_key({**active_state, "scan_mode":"refill", "user":None}) == "ungated"
+
+    # Even optional authentication must not silently bill a different person.
+    usb_scanner.user_state = stop_after_first([
+        {**active_state, "user_required": False, "user": None},
+        {**active_state, "user_required": False},
+    ])
+    usb_scanner.run()
+    assert not readings
 
     # Exercise the recoverable scanner-error path.
     usb_scanner.user_state = lambda: active_state

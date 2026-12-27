@@ -7,31 +7,55 @@ from datetime import datetime
 from io import BytesIO
 from xml.sax.saxutils import escape
 
-from flask import Blueprint, abort, current_app, redirect, request, send_file, session, url_for
-from location_inventory import adjust_location_stock, record_inventory_correction, resolve_location
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    jsonify,
+    redirect,
+    request,
+    send_file,
+    session,
+    url_for,
+)
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
+from reportlab.platypus import (
+    LongTable,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    TableStyle,
+)
+
+from location_inventory import (
+    adjust_location_stock,
+    record_inventory_correction,
+    resolve_location,
+)
 from routes.home_assistant import sync_home_assistant_shopping_list_data
 from utils.auth import booking_user, settings_admin_required
 from utils.db import get_db
-from utils.render import HTML_START, render_page
+from utils.operations import REASONS, correction_detail
+from utils.render import product_label, render_page
+from utils.scan_state import mark_count, start_mode
+from utils.stock_dates import save_booking_dates
 
 stocktake_bp = Blueprint('stocktake', __name__)
 
 
 def snapshot(conn, location_id):
-    return [dict(row) for row in conn.execute('''
+    rows = conn.execute('''
         WITH local_transfers AS (
             SELECT produkt_id, MAX(id) AS revision
             FROM bestands_umlagerungen
             WHERE von_standort_id = :location OR zu_standort_id = :location
             GROUP BY produkt_id
         )
-        SELECT p.id, p.name, COALESCE(s.bestand, 0) AS expected,
+        SELECT p.id, p.name, p.marke, p.verpackungsinfo, COALESCE(s.bestand, 0) AS expected,
                COALESCE((SELECT MAX(b.id) FROM buchungen b
                          WHERE b.produkt_id = p.id AND b.standort_id = :location), 0) AS revision,
                COALESCE(t.revision, 0) AS transfer_revision
@@ -39,52 +63,9 @@ def snapshot(conn, location_id):
         LEFT JOIN standort_bestaende s ON s.produkt_id = p.id AND s.standort_id = :location
         LEFT JOIN local_transfers t ON t.produkt_id = p.id
         ORDER BY p.name COLLATE NOCASE, p.id
-    ''', {"location": location_id})]
-
-
-PAGE = HTML_START + '''
-<a href="/einstellungen">{{ t('settings') }}</a>
-<h1>{{ t('stocktake_title') }}</h1>
-{% if error %}<div class="card" role="alert">{{ t(error) }}</div>{% endif %}
-{% if not draft %}
-<div class="card"><p>{{ t('stocktake_intro') }}</p>
-<form method="post">
-<label>{{ t('stocktake_location') }} <select name="location" required>
-{% for location in locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}
-</select></label><button name="action" value="start">{{ t('stocktake_start') }}</button></form></div>
-{% else %}
-<p><strong>{{ draft.location_name }}</strong> · {{ t('stocktake_scope') }}</p>
-{% if draft.status == 'draft' and step < draft['items']|length %}
-{% set item = draft['items'][step] %}
-<div class="card"><p>{{ step + 1 }} / {{ draft['items']|length }}</p><h2>{{ item.name }}</h2>
-<p>{{ t('stocktake_expected') }}: {{ item.expected }}</p>
-<form method="post">
-<input type="hidden" name="draft" value="{{ draft.id }}"><input type="hidden" name="product" value="{{ item.id }}">
-<label>{{ t('stocktake_count') }} <input name="count" type="number" min="0" max="1000000" step="1" inputmode="numeric" required autofocus value="{{ item.count if item.count is defined else '' }}"></label>
-<button name="action" value="count">{{ t('stocktake_next') }}</button></form>
-{% if step > 0 %}<a href="{{ url_for('stocktake.stocktake', step=step-1) }}">{{ t('stocktake_back') }}</a>{% endif %}
-</div>
-{% else %}
-<h2>{{ t('stocktake_done') if draft.status == 'done' else t('stocktake_review') }}</h2>
-<p>{{ t('stocktake_saved') if draft.status == 'done' else t('stocktake_confirm_help') }}</p>
-<div style="overflow-x:auto"><table><thead><tr><th>{{ t('product') }}</th><th>{{ t('stocktake_expected') }}</th><th>{{ t('stocktake_count') }}</th><th>{{ t('stocktake_result') }}</th></tr></thead><tbody>
-{% for item in draft['items'] %}<tr><td data-label="{{ t('product') }}">{{ item.name }}</td><td data-label="{{ t('stocktake_expected') }}">{{ item.expected }}</td><td data-label="{{ t('stocktake_count') }}">{{ item.count }}</td><td data-label="{{ t('stocktake_result') }}">
-{% if item.count == item.expected %}{{ t('stocktake_matches') }}{% else %}{{ t('stocktake_difference') }}: {{ '%+d'|format(item.count-item.expected) }}{% endif %}
-{% if draft.status == 'draft' %} · <a href="{{ url_for('stocktake.stocktake', step=loop.index0) }}">{{ t('stocktake_edit') }}</a>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>
-{% if draft.status == 'draft' %}<form method="post"><input type="hidden" name="draft" value="{{ draft.id }}"><button name="action" value="commit">{{ t('stocktake_confirm') }}</button></form>{% endif %}
-{% endif %}
-<form method="post" style="margin-top:24px"><input type="hidden" name="draft" value="{{ draft.id }}"><button class="filter" name="action" value="cancel">{{ t('stocktake_new') if draft.status == 'done' else t('stocktake_cancel') }}</button></form>
-{% endif %}
-{% if reports %}
-<h2>{{ t('stocktake_archive') }}</h2>
-<div style="overflow-x:auto"><table><thead><tr><th>{{ t('stocktake_date') }}</th><th>{{ t('stocktake_location') }}</th><th>{{ t('stocktake_person') }}</th><th>{{ t('stocktake_report_actions') }}</th></tr></thead><tbody>
-{% for report in reports %}<tr><td>{{ report.completed_at }}</td><td>{{ report.location_name }}</td><td>{{ report.user_name }}</td><td>
-<a href="{{ url_for('stocktake.download_report', report_id=report.id) }}">{{ t('stocktake_download') }}</a>
-<form method="post" action="{{ url_for('stocktake.delete_report', report_id=report.id) }}" style="display:inline" onsubmit="return confirm({{ t('stocktake_delete_confirm')|tojson|forceescape }})"><button class="filter">{{ t('stocktake_delete') }}</button></form>
-</td></tr>{% endfor %}</tbody></table></div>
-{% endif %}
-'''
+    ''', {"location": location_id})
+    return [{"id": row["id"], "name": product_label(row), "expected": row["expected"],
+             "revision": row["revision"], "transfer_revision": row["transfer_revision"]} for row in rows]
 
 
 def _count_item(draft):
@@ -97,6 +78,15 @@ def _count_item(draft):
     if item is None or not 0 <= count <= 1_000_000:
         abort(400)
     item['count'] = count
+    item.pop('conflict', None)
+    if count < item['expected']:
+        reason = request.form.get("reason") or "missing"
+        note = request.form.get("note", "").strip()
+        if reason not in REASONS or len(note) > 250:
+            abort(400)
+        item.update(reason=reason, note=note)
+    draft.pop('undo', None)
+    draft.pop('last_scan', None)
 
 
 def _commit_draft(conn, draft, user_id, user_name):
@@ -108,15 +98,36 @@ def _commit_draft(conn, draft, user_id, user_name):
     ).fetchone()
     fields = ('id', 'name', 'expected', 'revision', 'transfer_revision')
     baseline = [{key: item.get(key) for key in fields} for item in draft['items']]
-    if not location or snapshot(conn, draft['location_id']) != baseline:
+    latest = snapshot(conn, draft['location_id'])
+    if (not location or location['name'] != draft['location_name']
+            or any(item['transfer_revision'] is None for item in baseline)
+            or {item['id'] for item in baseline} != {item['id'] for item in latest}):
         return False
+    current = {item['id']: item for item in latest}
+    conflicts = []
+    for old, item in zip(baseline, draft['items']):
+        new = current[old['id']]
+        if old != new:
+            cause = ('transfer_changed' if old['transfer_revision'] != new['transfer_revision']
+                     else 'booking_changed' if old['revision'] != new['revision'] else 'item_changed')
+            item.clear()
+            item.update(new, conflict=cause)
+            conflicts.append(item['name'])
+    if conflicts:
+        draft.pop('last_scan', None)
+        draft.pop('undo', None)
+        return False
+    mark_count(conn, draft['location_id'])
     for item in draft['items']:
         delta = item['count'] - item['expected']
         if delta:
-            stock = adjust_location_stock(conn, item['id'], delta, location_id=draft['location_id'])
-            record_inventory_correction(
+            stock = adjust_location_stock(conn, item['id'], delta, location_id=draft['location_id'], scanner_id='')
+            booking = record_inventory_correction(
                 conn, item['id'], draft['location_id'], stock['before'], stock['after'], user_id, user_name,
             )
+            if delta < 0:
+                save_booking_dates(conn, booking, stock['dates'])
+                correction_detail(conn, booking, delta, item.get("reason"), item.get("note", ""))
     completed_at = datetime.now().astimezone().isoformat(timespec='seconds')
     report_items = [{'name': item['name'], 'before': item['expected'], 'after': item['count']}
                     for item in draft['items']]
@@ -136,34 +147,80 @@ def _apply_action(conn, owner, user_id, user_name, draft):
         if draft:
             abort(409)
         try:
-            location = resolve_location(conn, scanner_id='', location_id=int(request.form.get('location', '')))
+            location_id = int(request.form.get('location', ''))
+            if not 1 <= location_id < 2**63:
+                abort(400)
+            location = resolve_location(conn, scanner_id='', location_id=location_id)
         except ValueError:
             abort(400)
         items = snapshot(conn, location['location_id'])
         if not items:
             return None, 'stocktake_empty', 400, False
-        draft = dict(id=secrets.token_urlsafe(24), status='draft', items=items, **location)
+        draft = dict(id=secrets.token_urlsafe(24), status='draft', items=items, edit=0, **location)
+        if request.form.get('scanner'):
+            _bind(conn, draft, owner, user_id)
         conn.execute('INSERT INTO stocktake_drafts(owner,user_id,created_at,payload) VALUES(?,?,?,?)',
                      (owner, user_id, time.time(), json.dumps(draft)))
         return draft, None, 200, False
-    if action not in {'count', 'commit', 'cancel'}:
+    if action not in {'count', 'commit', 'cancel', 'bind', 'release', 'undo'}:
         abort(400)
     if not draft or request.form.get('draft') != draft['id']:
         abort(409)
     if action == 'cancel':
+        _release(conn, draft, owner)
         conn.execute('DELETE FROM stocktake_drafts WHERE owner=?', (owner,))
         return None, None, 200, False
     if draft['status'] == 'done':
         return draft, None, 200, False
+    if request.form.get('edit') is not None and request.form['edit'] != str(draft.get('edit', 0)):
+        return draft, 'scan_updated', 409, False
     changed = False
+    error = None
     if action == 'count':
         _count_item(draft)
+    elif action == 'bind':
+        _bind(conn, draft, owner, user_id)
+    elif action == 'release':
+        _release(conn, draft, owner)
+    elif action == 'undo':
+        if not draft.get('undo'):
+            abort(409)
+        product_id, previous = draft.pop('undo')
+        item = next(i for i in draft['items'] if i['id'] == product_id)
+        if previous is None:
+            item.pop('count', None)
+        else:
+            item['count'] = previous
+        draft.pop('last_scan', None)
     else:
         changed = _commit_draft(conn, draft, user_id, user_name)
-        if not changed:
+        if changed:
+            _release(conn, draft, owner)
+        elif any('conflict' in i for i in draft['items']):
+            error = 'recount_required'
+        else:
             return draft, 'stocktake_conflict', 409, False
+    draft['edit'] = draft.get('edit', 0) + 1
     conn.execute('UPDATE stocktake_drafts SET payload=? WHERE owner=?', (json.dumps(draft), owner))
-    return draft, None, 200, changed
+    return draft, error, 409 if error else 200, changed
+
+
+def _bind(conn, draft, owner, user_id):
+    scanner = request.form.get('scanner')
+    if not scanner or draft.get('scanner'):
+        abort(409)
+    expires = int(time.time()) + 1800
+    token = start_mode(conn, scanner, 'stocktake', owner, draft['location_id'], user_id,
+                       {'draft': draft['id']}, expires)
+    if not token:
+        abort(409)
+    draft.update(scanner=scanner, expires=expires)
+
+
+def _release(conn, draft, owner):
+    conn.execute("DELETE FROM scan_modes WHERE owner=? AND mode='stocktake'", (owner,))
+    draft.pop('scanner', None)
+    draft.pop('expires', None)
 
 
 @stocktake_bp.route('/einstellungen/inventur', methods=['GET', 'POST'])
@@ -173,26 +230,58 @@ def stocktake():
     user_id, user_name = booking_user()
     error, status, changed = None, 200, False
     with closing(get_db()) as conn:
-        conn.execute('BEGIN IMMEDIATE')
-        conn.execute('DELETE FROM stocktake_drafts WHERE created_at < ?', (time.time()-86400,))
-        row = conn.execute('SELECT * FROM stocktake_drafts WHERE owner=? AND user_id IS ?', (owner, user_id)).fetchone()
+        cutoff = time.time() - 86400
+        if request.method == 'POST':
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('DELETE FROM stocktake_drafts WHERE created_at < ?', (cutoff,))
+        row = conn.execute(
+            'SELECT payload FROM stocktake_drafts WHERE owner=? AND user_id IS ? AND created_at>=?',
+            (owner, user_id, cutoff),
+        ).fetchone()
         draft = json.loads(row['payload']) if row else None
+        if draft and draft.get('scanner') and not conn.execute(
+            "SELECT 1 FROM scan_modes WHERE owner=? AND mode='stocktake' AND expires_at>?",
+            (owner, int(time.time()))
+        ).fetchone():
+            draft.pop('scanner')
         if request.method == 'POST':
             draft, error, status, changed = _apply_action(conn, owner, user_id, user_name, draft)
-        locations = conn.execute('SELECT id,name FROM standorte WHERE aktiv=1 ORDER BY name').fetchall()
-        reports = conn.execute('SELECT id,completed_at,location_name,user_name FROM stocktake_reports ORDER BY id DESC').fetchall()
-        conn.commit()
+            conn.commit()
+        redirect_after_post = request.method == 'POST' and not error
+        if not redirect_after_post:
+            locations = [] if draft else conn.execute(
+                'SELECT id,name FROM standorte WHERE aktiv=1 ORDER BY name'
+            ).fetchall()
+            scanners = conn.execute('''SELECT g.scanner_id, g.name, g.standort_id, l.name AS location
+                FROM scanner_geraete g JOIN standorte l ON l.id=g.standort_id
+                WHERE g.aktiv=1 AND l.aktiv=1 ORDER BY l.name, g.name''').fetchall()
+            reports = conn.execute(
+                'SELECT id,completed_at,location_name,user_name FROM stocktake_reports ORDER BY id DESC'
+            ).fetchall()
     if changed:
         try:
             sync_home_assistant_shopping_list_data()
         except Exception:
             current_app.logger.warning('Home Assistant sync after stocktake failed')
-    if request.method == 'POST' and not error:
+    if redirect_after_post:
         return redirect(url_for('stocktake.stocktake'))
     step = next((n for n, i in enumerate(draft['items']) if 'count' not in i), len(draft['items'])) if draft else 0
-    if draft and request.args.get('step', '').isdigit():
-        step = min(int(request.args['step']), step)
-    return render_page(PAGE, draft=draft, locations=locations, reports=reports, step=step, error=error), status
+    requested_step = request.args.get('step', type=int)
+    if draft and requested_step is not None and requested_step >= 0:
+        step = min(requested_step, step)
+    return render_page(template_name='pages/stocktake.html', draft=draft, locations=locations, reports=reports,
+                       scanners=scanners, reasons=REASONS, step=step, error=error), status
+
+
+@stocktake_bp.get('/einstellungen/inventur/stand')
+@settings_admin_required
+def progress():
+    with closing(get_db()) as conn:
+        row = conn.execute('''SELECT d.payload,m.expires_at FROM stocktake_drafts d
+            LEFT JOIN scan_modes m ON d.owner=m.owner AND m.mode='stocktake' AND m.expires_at>?
+            WHERE d.owner=? AND d.user_id IS ? AND d.created_at>=?''',
+            (int(time.time()), session.get("stocktake_owner"), booking_user()[0], time.time()-86400)).fetchone()
+    return jsonify(edit=json.loads(row[0]).get("edit", 0) if row and row[1] else -1)
 
 
 @stocktake_bp.get('/einstellungen/inventur/abschluss/<int:report_id>.pdf')

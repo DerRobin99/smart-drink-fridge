@@ -2,6 +2,7 @@ import os
 import sqlite3
 from contextlib import closing
 from migrations import run_migrations
+from utils.storage import connect
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -12,9 +13,7 @@ DB = os.environ.get(
 
 
 def get_db_connection():
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return connect(DB)
 
 
 def get_settings(defaults):
@@ -56,7 +55,12 @@ def set_setting(key, value):
 
 
 def init_db():
-    conn = sqlite3.connect(DB)
+    with closing(connect(DB, initialize=True)) as conn:
+        if isinstance(conn, sqlite3.Connection):
+            initialize_sqlite(conn)
+
+
+def initialize_sqlite(conn, *, quiet=False):
     conn.execute("BEGIN IMMEDIATE")
 
     conn.execute(
@@ -174,9 +178,7 @@ def init_db():
 
     conn.commit()
 
-    run_migrations(conn)
-
-    conn.close()
+    run_migrations(conn, quiet=quiet)
 
 
 if __name__ == "__main__":

@@ -10,3 +10,5 @@ pyscard
 cryptography
 httpx[http2]
 reportlab
+psycopg>=3.2,<4
+PyMySQL>=1.2.4,<2

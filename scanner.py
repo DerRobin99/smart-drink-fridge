@@ -4,12 +4,13 @@ import os
 import time
 import cv2
 from gpiozero import Buzzer, PWMOutputDevice
+from gpiozero.exc import GPIOZeroError
 from pyzbar.pyzbar import ZBarSymbol, decode
 
 from database import init_db
 from scanner_booking import book_barcode
-from scanner_diagnostics import consume_command, frame_path, publish_local_scanner, read_status, write_status
-from scanner_client import flush_queue, pending_review_count, poll_command, publish_diagnostics, server_url
+from scanner_diagnostics import consume_command, frame_path, publish_local_scanner, write_status
+from scanner_client import EdgeSync, remote_enabled
 
 FRAMES_BIS_FREIGABE = 5
 BARCODE_TYPEN = [ZBarSymbol.EAN13, ZBarSymbol.EAN8, ZBarSymbol.UPCA, ZBarSymbol.UPCE]
@@ -42,13 +43,14 @@ def process_frame(frame, buzzer, locked, unseen_frames):
         detected.add(ean)
         if ean not in locked:
             successful = book_barcode(ean, buzzer=buzzer)
+            # A failed diagnostics write must never replay a completed scan.
+            locked.add(ean)
             if successful:
                 write_status(
                     last_success_at=int(time.time()),
                     last_success_ean=ean,
                     last_error=None,
                 )
-            locked.add(ean)
         unseen_frames[ean] = 0
 
     for ean in list(locked):
@@ -86,17 +88,17 @@ def play_test_sound(pattern, volume):
 
 
 def run():
-    init_db()
-    publish_local_scanner()
-    buzzer = Buzzer(17)
+    remote = remote_enabled()
+    if not remote:
+        init_db()
+        publish_local_scanner()
     camera = create_camera()
     locked = set()
     unseen_frames = {}
     frames = 0
     fps_started = time.monotonic()
     last_snapshot = 0.0
-    last_remote_publish = 0.0
-    write_status(running=True, started_at=int(time.time()), last_error=None)
+    sync = buzzer = None
     print("Getränkekühlschrank-Scanner läuft!")
     print("Auflösung: 1280x720")
     print("Erlaubt: EAN-13, EAN-8, UPC-A, UPC-E")
@@ -104,6 +106,10 @@ def run():
     print("Beenden mit Ctrl+C")
     consecutive_read_failures = 0
     try:
+        buzzer = Buzzer(17)
+        if remote:
+            sync = EdgeSync(frame_path())
+        write_status(running=True, started_at=int(time.time()), last_error=None)
         while True:
             success, frame = camera.read()
             if not success:
@@ -124,8 +130,9 @@ def run():
             now = time.monotonic()
             elapsed = now - fps_started
             if elapsed >= 1:
-                publish_local_scanner()
-                state = write_status(
+                if not remote:
+                    publish_local_scanner()
+                write_status(
                     fps=round(frames / elapsed, 1),
                     running=True,
                     last_decode_ms=_last_decode_ms,
@@ -137,19 +144,25 @@ def run():
                 cv2.imwrite(str(frame_path()), frame)
                 last_snapshot = now
             command = consume_command()
-            if server_url() and now - last_remote_publish >= 2:
-                try:
-                    publish_diagnostics({**read_status(), "offline_review_count": pending_review_count()}, frame_path())
-                    flush_queue(limit=1)
-                    command = poll_command() or command
-                except Exception as exc:
-                    print(f"Diagnose-Synchronisierung fehlgeschlagen: {exc}", flush=True)
-                last_remote_publish = now
+            if sync and not command:
+                command = sync.command()
             if command and command.get("type") == "sound":
-                play_test_sound(command.get("pattern", "warning"), int(command.get("volume", 60)))
+                # gpiozero reserves the pin even while the buzzer is off.
+                # Release it before the PWM sound test and reclaim it afterwards.
+                buzzer.close()
+                try:
+                    play_test_sound(command.get("pattern", "warning"), int(command.get("volume", 60)))
+                except (GPIOZeroError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                    print(f"Testton nicht verfügbar: {exc}", flush=True)
+                finally:
+                    buzzer = Buzzer(17)
     except KeyboardInterrupt:
         print("\nScanner beendet.")
     finally:
+        if sync:
+            sync.close()
+        if buzzer:
+            buzzer.close()
         camera.release()
         write_status(running=False)
         print("Kamera freigegeben.")

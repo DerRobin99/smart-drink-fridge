@@ -1,0 +1,114 @@
+{% include "fragments/page_start.html" %}
+<main class="db-settings">
+    <a href="/einstellungen#database">← {{ t('back_to_settings') }}</a>
+    <div class="page-hero">
+        <div>
+            <div class="eyebrow">{{ t('settings') }}</div>
+            <h1>{{ t('db_switch') }}</h1>
+            <p>{{ t('db_intro') }}</p>
+        </div>
+    </div>
+
+    {% macro endpoint(profile) %}
+        <strong dir="ltr">{{ profile.label }}</strong>
+        {% if profile.address %}
+            <div dir="ltr">{{ profile.address }} / {{ profile.database }}</div>
+            <small>{{ 'TLS' if profile.tls else t('db_private') }}</small>
+        {% endif %}
+    {% endmacro %}
+    {% macro password() %}
+        <label>{{ t('admin_password_confirmation') }}
+            <input name="admin_password" type="password" maxlength="1024" autocomplete="current-password" required>
+        </label>
+    {% endmacro %}
+
+    {% if error %}<p role="alert" class="error-message">{{ t(error) }}</p>{% endif %}
+    {% if target %}
+    <section class="card">
+        <h2>{{ t('db_checked') }}</h2>
+        <div class="db-endpoints">
+            <div><p>{{ t('active') }}</p>{{ endpoint(active) }}</div>
+            <div><p>{{ t('db_target') }}</p>{{ endpoint(target) }}</div>
+        </div>
+        <dl class="db-counts">
+            {% for key, label in [('produkte','products'), ('buchungen','booking_events'), ('standorte','locations'), ('benutzer','user_accounts')] %}
+            <div><dt>{{ t(label) }}</dt><dd>{{ counts[key] }}</dd></div>
+            {% endfor %}
+        </dl>
+        <p>{{ t('db_pause') }}</p>
+        <form method="post" class="db-form" data-switch>
+            <input type="hidden" name="action" value="switch">
+            <input type="hidden" name="token" value="{{ token }}">
+            <label class="db-agree"><input type="checkbox" name="confirm" value="1" required>{{ t('db_confirm') }}</label>
+            <div class="work-row">
+                <button class="plus" type="submit">{{ t('db_move') }}</button>
+                <a class="button filter" href="{{ url_for('storage.settings') }}">{{ t('back') }}</a>
+            </div>
+            <p hidden role="status">{{ t('db_running') }}</p>
+        </form>
+    </section>
+    {% else %}
+    <section class="card">
+        <div class="work-between">
+            <h2>{{ t('db_title') }}</h2>
+            <span class="db-current">{{ t('active') }}</span>
+        </div>
+        <div class="db-address">{{ endpoint(active) }}</div>
+        {% if active.receipt %}
+        {% set result = active.receipt %}
+        <div class="db-receipt" role="status">
+            <strong>{{ t('db_verified') }}</strong>
+            <div dir="ltr">{{ result['from'] }} → {{ active.label }} · {{ result.at[:10] }} {{ result.at[11:19] }} UTC</div>
+            <div>{{ result.tables }} {{ t('db_tables') }} · {{ result.rows }} {{ t('db_rows') }}</div>
+        </div>
+        <details>
+            <summary>{{ t('db_snapshot') }}</summary>
+            <p dir="ltr">{{ result.snapshot }}</p>
+            <form method="post" class="work-row">
+                <input type="hidden" name="action" value="download">
+                {{ password() }}
+                <button type="submit" class="filter">{{ t('download') }}</button>
+            </form>
+        </details>
+        {% endif %}
+    </section>
+    {% if not disabled %}
+    <form method="post" class="card db-form" data-preview>
+        <h2>{{ t('db_target') }}</h2>
+        <input type="hidden" name="action" value="preview">
+        <div class="db-options">
+            {% for engine, label in engines.items() if not (engine == 'sqlite' and active.engine == 'sqlite') %}
+            <label>
+                <input type="radio" name="engine" value="{{ engine }}" {% if loop.first %}checked{% endif %}>
+                {{ label }}
+            </label>
+            {% endfor %}
+        </div>
+        <fieldset data-server>
+            <legend>{{ t('db_server') }}</legend>
+            <p>{{ t('db_empty') }}</p>
+            <div class="db-fields">
+                <label>{{ t('db_host') }}<input name="host" maxlength="253" dir="ltr" autocomplete="off"></label>
+                <label>{{ t('db_port') }}<input type="number" name="port" min="1" max="65535" dir="ltr"></label>
+                <label>{{ t('db_name') }}<input name="database" maxlength="63" dir="ltr" autocomplete="off"></label>
+                <label>{{ t('username') }}<input name="user" maxlength="63" autocomplete="off"></label>
+                <label>{{ t('password') }}<input type="password" name="db_password" maxlength="1024" autocomplete="new-password"></label>
+                <label>{{ t('db_transport') }}
+                    <select name="transport">
+                        <option value="tls">{{ t('db_tls') }}</option>
+                        {% if allow_private %}<option value="private">{{ t('db_private') }}</option>{% endif %}
+                    </select>
+                </label>
+            </div>
+        </fieldset>
+        <p hidden data-local>{{ t('db_local') }}</p>
+        <div class="work-row">
+            {{ password() }}
+            <button type="submit" class="filter">{{ t('db_preview') }}</button>
+        </div>
+    </form>
+    {% endif %}
+    {% endif %}
+</main>
+<script src="{{ url_for('static', filename='storage.js', v=current_version) }}"></script>
+</body></html>

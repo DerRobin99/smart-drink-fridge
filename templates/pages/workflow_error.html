@@ -1,0 +1,18 @@
+{% include "fragments/page_start.html" %}
+<div class="card">
+    {% set topics = {'batches':('receive_stock' if request.endpoint == 'batches.shopping_update' else 'refill'),
+        'checkout':'checkout', 'reviews':'scan_reviews', 'dates':'best_before', 'stocktake':'stocktake_title',
+        'journal':'journal', 'barcodes':'barcode_add', 'locations':'locations'} %}
+    <h1>{{ t(topics.get(request.blueprint, 'change_stock')) }}</h1>
+    <p role="alert">{{ t(message) }}</p>
+    <a class="button filter" href="/dashboard">{{ t('open_dashboard') }}</a>
+    {% set links = {'batches':('/einstellungen/einkauf' if request.endpoint == 'batches.shopping_update' else '/einstellungen/nachfuellen'),
+        'checkout':'/checkout', 'reviews':'/einstellungen/scans', 'dates':'/mhd', 'stocktake':'/einstellungen/inventur',
+        'journal':'/journal', 'barcodes':'/barcode', 'locations':'/einstellungen/standorte'} %}
+    {% if request.blueprint == 'inventory' and request.view_args.produkt_id %}
+    <a class="button filter" href="/produkt/{{ request.view_args.produkt_id }}">{{ t('stocktake_back') }}</a>
+    {% elif request.blueprint in links %}
+    <a class="button filter" href="{{ links[request.blueprint] }}">{{ t('stocktake_back') }}</a>
+    {% endif %}
+</div>
+</body></html>

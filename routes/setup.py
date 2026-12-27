@@ -1,15 +1,20 @@
+import sqlite3
+from contextlib import closing
+
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, request
 from werkzeug.security import generate_password_hash
 
 from database import get_setting, set_setting
+from routes.home_assistant import save_connection
 from docker_update import docker_request
 from translation import available_languages, language_display_name, normalize_language, translate
-from utils.auth import login_user
+from utils.auth import LOGIN_USER_SQL, login_user
 from utils.db import get_db
 from utils.money import CURRENCY_CHOICES, normalize_currency, parse_optional_price_cents
 from utils.notifications import save_pushover_credentials
 from utils.render import HTML_START, get_language, render_page
 from utils.system_status import get_system_status
+from utils.stock_dates import parse_date
 from location_inventory import initialize_product_location, record_initial_stock
 
 
@@ -102,7 +107,7 @@ def setup():
           </section>
           <section class="card"><h2>5. {{ t("setup_first_product") }}</h2><p>{{ t("setup_optional") }}</p>
             <div class="form-grid"><input name="product_ean" placeholder="EAN / UPC"><input name="product_name" placeholder="{{ t('product') }}">
-            <input name="product_stock" type="number" min="0" max="1000000" value="0"><input name="product_price" inputmode="decimal" placeholder="0.00"></div>
+            <input name="product_stock" type="number" min="0" max="1000000" value="0"><input name="product_price" inputmode="decimal" placeholder="0.00">{% include "fragments/date_input.html" %}</div>
           </section>
           <section class="card"><h2>6. {{ t("setup_finish") }}</h2><p>{{ t("setup_finish_desc") }}</p>
             <button class="plus" type="submit">{{ t("complete_setup") }}</button></section>
@@ -151,27 +156,33 @@ def complete_setup():
     raw_price = request.form.get("product_price", "").strip()
     try:
         currency = normalize_currency(request.form.get("currency"), "EUR")
+        best_before = parse_date(request.form.get("best_before"))
         stock = int(request.form.get("product_stock", "").strip() or "0")
         price = parse_optional_price_cents(raw_price) or 0
     except ValueError:
         flash(translate("settings_invalid", language), "error")
         return redirect("/setup")
 
-    add_product = bool(ean or product_name or stock or raw_price)
+    add_product = bool(ean or product_name or stock or raw_price or best_before)
     if add_product:
         if not product_name:
             flash(translate("error_product_name_required", language), "error")
             return redirect("/setup")
-        if not ean or not 0 <= stock <= 1_000_000:
+        if not 1 <= len(ean) <= 128 or not 0 <= stock <= 1_000_000 or (best_before and not stock):
             flash(translate("error_invalid_barcode_or_quantity", language), "error")
             return redirect("/setup")
 
-    conn = get_db()
+    password_hash = generate_password_hash(password)
     try:
-        with conn:
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                "SELECT 1 FROM einstellungen WHERE schluessel='setup_completed' AND wert='1'"
+            ).fetchone():
+                return redirect("/")
             cursor = conn.execute(
                 "INSERT INTO benutzer (name, login_name, password_hash, rolle) VALUES (?, ?, ?, 'admin')",
-                (name, login, generate_password_hash(password)),
+                (name, login, password_hash),
             )
             conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('language', ?)", (language,))
             conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('default_currency', ?)", (currency,))
@@ -179,25 +190,22 @@ def complete_setup():
             ha_url = request.form.get("ha_url", "").strip().rstrip("/")
             ha_token = request.form.get("ha_token", "").strip()
             if ha_url and ha_token:
-                conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('ha_url', ?)", (ha_url,))
-                conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('ha_token', ?)", (ha_token,))
+                save_connection(conn, ha_url, ha_token)
                 conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('ha_einkaufsliste_aktiv', '1')")
             if add_product:
                 product = conn.execute(
                     "INSERT INTO produkte (name, bestand, preis_cent, waehrung) VALUES (?, ?, ?, ?)",
                     (product_name, stock, price, currency),
                 )
-                location_id = initialize_product_location(conn, product.lastrowid, stock)
+                location_id = initialize_product_location(conn, product.lastrowid, stock, best_before=best_before)
                 conn.execute("INSERT INTO produkt_barcodes (ean, produkt_id) VALUES (?, ?)", (ean, product.lastrowid))
                 if stock:
                     record_initial_stock(conn, product.lastrowid, location_id, ean, "setup")
             conn.execute("INSERT OR REPLACE INTO einstellungen VALUES ('setup_completed', '1')")
-            user = conn.execute("SELECT * FROM benutzer WHERE id = ?", (cursor.lastrowid,)).fetchone()
-    except (ValueError, TypeError):
-        conn.rollback(); conn.close()
+            user = conn.execute(LOGIN_USER_SQL + "b.id=?", (cursor.lastrowid,)).fetchone()
+    except (ValueError, TypeError, sqlite3.IntegrityError):
         flash(_t("settings_invalid"), "error")
         return redirect("/setup")
-    conn.close()
 
     pushover_user = request.form.get("pushover_user", "").strip()
     pushover_token = request.form.get("pushover_token", "").strip()

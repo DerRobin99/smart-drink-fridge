@@ -71,3 +71,8 @@ coverage/
 **/*.swp
 **/*.swo
 **/*~
+
+**/scan-feedback.*
+
+**/*.storage/
+**/*.storage.lock

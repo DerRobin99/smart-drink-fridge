@@ -1,0 +1,69 @@
+{% include "fragments/page_start.html" %}
+<div class="page-hero"><div><div class="eyebrow">{{ t('inventory_overview') }}</div>
+<h1>{{ t('best_before') }}</h1><p>{{ t('dates_hint') }}</p></div></div>
+{% for change in get_flashed_messages(category_filter=['dated_change']) %}
+<div class="success-message" role="status">
+    <strong>{{ t('loss_saved' if change.action == 'loss' else 'date_saved') }}</strong>
+    · {{ change.quantity }} × {{ change.product }} · {{ format_day(change.day) or t('undated') }}
+</div>
+{% endfor %}
+<form class="card work-row">
+    <label>{{ t('location') }} <select name="location_id"><option value="">{{ t('all') }}</option>
+        {% for l in locations %}<option value="{{ l.id }}" {% if l.id == location_id %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
+    </select></label>
+    <label>{{ t('product') }} <select name="product_id"><option value="">{{ t('all') }}</option>
+        {% for p in products %}<option value="{{ p.id }}" {% if p.id == product_id %}selected{% endif %}>{{ product_label(p) }}</option>{% endfor %}
+    </select></label>
+    <label>{{ t('date_short') }} <select name="period"><option value="">{{ t('all') }}</option>
+        {% for key in periods %}
+        <option value="{{ key }}" {% if period == key %}selected{% endif %}>{{ t(key) }}</option>
+        {% endfor %}
+    </select></label>
+    <button class="filter">{{ t('apply_filters') }}</button>
+    <a href="/mhd">{{ t('reset_filters') }}</a>
+</form>
+{% if totals %}
+<nav class="work-row date-periods" aria-label="{{ t('best_before') }}">
+    {% for key in periods if totals[key] %}
+    <a class="date-badge {{ key }}" {% if period == key %}aria-current="true"{% endif %}
+       href="{{ url_for('dates.overview',location_id=location_id,product_id=product_id,period=key) }}">{{ totals[key] }} × {{ t(key) }}</a>
+    {% endfor %}
+</nav>
+{% endif %}
+<div class="card">
+{% for lot in lots %}
+<section class="work-item">
+    <div class="work-between">
+        <div><a class="product-title" href="/produkt/{{ lot.product_id }}">{{ product_label(lot) }}</a>
+        <div class="product-meta">{{ lot.location_name }} · {{ lot.quantity }} / {{ lot.stock }} {{ t('drinks') }}</div></div>
+        <div>{% if lot.best_before %}<strong><time datetime="{{ lot.best_before }}">{{ format_day(lot.best_before) }}</time></strong>{% endif %} <span class="date-badge {{ lot.status }}">{{ t(lot.status) }}</span></div>
+    </div>
+    {% if not config.PUBLIC_DEMO and (not accounts_enabled or (current_user and current_user.rolle == 'admin')) %}
+    <details><summary>{{ t('manage_lot') }}</summary>
+        {% for action in ['date','loss'] %}
+        <form class="work-row" method="post" action="{{ update_url }}"
+              {% if action == 'loss' %}onsubmit="return confirm({{ t('loss_confirm')|tojson|forceescape }})"{% endif %}>
+            <input type="hidden" name="request_id" value="{{ request_id }}-{{ loop.index }}-{{ lot.product_id }}-{{ lot.location_id }}-{{ lot.best_before or 'x' }}">
+            <input type="hidden" name="product_id" value="{{ lot.product_id }}">
+            <input type="hidden" name="location_id" value="{{ lot.location_id }}">
+            <input type="hidden" name="from_date" value="{{ lot.best_before or '' }}">
+            <label>{{ t('quantity') }} <input type="number" min="1" max="{{ lot.quantity }}" required name="quantity" value="{{ lot.quantity if action == 'date' else 1 }}"></label>
+            {% if action == 'date' %}
+            <label>{{ t('date_short') }} <input type="date" name="best_before" value="{{ lot.best_before or '' }}" {% if not lot.best_before %}required{% endif %}></label>
+            <button class="filter" name="action" value="date">{{ t('assign_date') }}</button>
+            {% else %}
+            {% include 'fragments/reason.html' %}
+            <button class="minus" name="action" value="loss">{{ t('record_loss') }}</button>
+            {% endif %}
+        </form>
+        {% endfor %}
+        {% if lot.best_before %}<p class="product-meta">{{ t('clear_date_hint') }}</p>{% endif %}
+    </details>
+    {% endif %}
+</section>
+{% else %}<p>{{ t('no_results') }}</p>{% endfor %}
+</div>
+<div class="work-between">
+    {% if previous %}<a class="button filter" href="{{ previous }}">{{ t('stocktake_back') }}</a>{% endif %}
+    {% if following %}<a class="button filter" href="{{ following }}">{{ t('stocktake_next') }}</a>{% endif %}
+</div></body></html>

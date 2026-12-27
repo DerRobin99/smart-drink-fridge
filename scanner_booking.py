@@ -1,20 +1,25 @@
 """Barcode booking logic shared by the camera scanner and tests."""
 
-import sqlite3
+import hashlib
 import json
+import logging
+import os
 import queue
 import threading
-from contextlib import closing
 import time
-import logging
+import uuid
+from contextlib import closing
 from datetime import datetime
 from time import sleep
 
-from database import DB
+from database import get_db_connection
 from location_inventory import adjust_location_stock, location_stock, resolve_location
-from scanner_client import remote_book_barcode, server_url
-from utils.notifications import send_pushover
+from scanner_client import remote_book_barcode, remote_enabled
+from scanner_diagnostics import scan_feedback
 from utils.apns import send_mobile_push
+from utils.notifications import send_pushover
+from utils.scan_state import add_review, mode_for, mode_scan, verify_context
+from utils.stock_dates import save_booking_dates
 
 _notifications = queue.Queue(maxsize=64)
 _notification_worker = None
@@ -58,6 +63,20 @@ def _return(details, return_details):
     return details if return_details else bool(details.get("ok"))
 
 
+def _feedback(details, buzzer):
+    scan_feedback(details)
+    try:
+        if details.get("queued"):
+            _beep(buzzer, count=2, duration=0.15)
+        elif details.get("ok"):
+            _beep(buzzer)
+        else:
+            _beep(buzzer, count=3, duration=0.08)
+    except Exception:
+        # A booking can already be committed or stored in the retry queue.
+        logging.getLogger(__name__).exception("Scanner buzzer unavailable")
+
+
 def book_barcode(
     ean,
     buzzer=None,
@@ -70,34 +89,90 @@ def book_barcode(
     event_id=None,
     offline=False,
     expected_session=None,
+    ticket=None,
+    scanned_at=None,
+    best_before=None,
+    local_mode_token=None,
 ):
-    if source == "scanner" and server_url() and scanner_id is None and location_id is None:
-        details = remote_book_barcode(ean, expected_session) if expected_session else remote_book_barcode(ean)
-        if details.get("ok"):
-            _beep(buzzer)
-        elif details.get("queued") or details.get("error") in {"user_required", "offline_user_unverified"}:
-            _beep(buzzer, count=2, duration=0.08)
+    if source == "scanner" and remote_enabled() and scanner_id is None and location_id is None:
+        details = remote_book_barcode(ean, expected_session, ticket=ticket)
+        _feedback(details, buzzer)
         return _return(details, return_details)
 
     event_owner = scanner_id or f"mobile-user:{user_id}"
-    with closing(sqlite3.connect(DB)) as conn:
-        conn.row_factory = sqlite3.Row
+    with closing(get_db_connection()) as conn:
         conn.execute("BEGIN IMMEDIATE")
         if event_id:
+            # A retransmission may arrive offline after a lost response. Match
+            # the original input, independent of transport or later Pi moves.
+            submitted = ([ean, location_id, best_before] if source == "ios-app" else
+                         [ean, list(expected_session) if expected_session is not None else None])
             cached = conn.execute(
                 "SELECT scanner_id, result_json FROM scanner_events WHERE event_id=?",
                 (event_id,),
             ).fetchone()
             if cached:
                 details = json.loads(cached["result_json"])
+                previous = details.pop("_input", None)
                 if cached["scanner_id"].casefold() != event_owner.casefold() or details.get("processing"):
                     details = {"ok": False, "error": "event_needs_review"}
+                elif (previous is not None and previous != submitted) or details.get("ean", ean) != ean:
+                    if source == "ios-app":
+                        details = {"ok": False, "error": "event_conflict"}
+                    else:
+                        # The original event may itself already be in review.
+                        # Never auto-book a collision or erase its first result.
+                        key = hashlib.sha256(json.dumps(submitted).encode()).hexdigest()[:16]
+                        add_review(conn, f"{event_id}:{key}", event_owner, ean, "event_needs_review",
+                                   scanned_at, None, "workflow_conflict")
+                        conn.commit()
+                        details = {"ok": False, "error": "event_needs_review", "review_recorded": True}
                 return _return(details, return_details)
-        details, notify = _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offline, expected_session)
+        mode = reason = None
+        original = location_id
+        device = scanner_id or os.environ.get("SCANNER_ID", "local-scanner").strip()
+        if source in {"scanner", "scanner-api"}:
+            mode = mode_for(conn, device)
+            if source == "scanner-api":
+                # Recheck the assignment under the write lock.
+                row = conn.execute("""SELECT s.standort_id FROM scanner_geraete s
+                    JOIN standorte l ON l.id=s.standort_id
+                    WHERE s.scanner_id=? AND s.aktiv=1 AND l.aktiv=1""", (scanner_id,)).fetchone()
+                if not row or row[0] != location_id:
+                    reason = "scanner_moved"
+                else:
+                    reason, original = verify_context(conn, device, location_id, ean, ticket, offline, mode)
+            elif local_mode_token is not None and local_mode_token != (mode["token"] if mode else ""):
+                reason = "mode_changed"
+            else:
+                # A known but disabled local scanner must not fall through
+                # to the default location. Undiscovered devices still work.
+                assigned = conn.execute("""SELECT g.standort_id,g.aktiv,l.aktiv FROM scanner_geraete g
+                    LEFT JOIN standorte l ON l.id=g.standort_id
+                    WHERE g.scanner_id=? COLLATE NOCASE""", (device,)).fetchone()
+                if assigned:
+                    original = assigned[0]
+                    if not assigned[1] or not assigned[2]:
+                        reason = "scanner_moved"
+                    elif location_id is None:
+                        location_id = assigned[0]
+        notify = None
+        if reason:
+            details = {"ok": False, "error": reason}
+        elif mode:
+            details = mode_scan(conn, mode, ean, location_id)
+        else:
+            details, notify = _book(conn, ean, scanner_id, location_id, source, user_id, user_name,
+                                    offline, expected_session, best_before)
+        if source in {"scanner", "scanner-api"} and not details.get("ok") and (
+                offline or reason or details["error"] == "unknown_barcode"):
+            add_review(conn, event_id or str(uuid.uuid4()), device, ean, details["error"],
+                       scanned_at, original, mode["mode"] if mode else None)
+            details["review_recorded"] = True
         if event_id:
             conn.execute(
                 "INSERT INTO scanner_events (event_id, scanner_id, result_json) VALUES (?, ?, ?)",
-                (event_id, event_owner, json.dumps(details)),
+                (event_id, event_owner, json.dumps({**details, "_input": submitted})),
             )
             conn.execute(
                 "UPDATE scanner_geraete SET letzter_kontakt=CURRENT_TIMESTAMP WHERE scanner_id=?",
@@ -111,14 +186,12 @@ def book_barcode(
             notify()
         except Exception:
             logging.getLogger(__name__).exception("Scanner notification failed")
-    if details.get("ok"):
-        _beep(buzzer)
-    elif details.get("error") == "user_required":
-        _beep(buzzer, count=2, duration=0.08)
+    if source == "scanner":
+        _feedback(details, buzzer)
     return _return(details, return_details)
 
 
-def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offline, expected_session):
+def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offline, expected_session, best_before):
     barcode = conn.execute(
         """
         SELECT pb.menge AS scan_menge, pb.aktion AS scan_aktion,
@@ -137,12 +210,19 @@ def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offlin
             "unknown_barcode", "Unbekannter Barcode", f"Der Barcode {ean} ist keinem Produkt zugeordnet."
         )
 
-    location = resolve_location(conn, scanner_id=scanner_id, location_id=location_id)
+    device = scanner_id
+    if source == "scanner" and not device:
+        device = os.environ.get("SCANNER_ID", "local-scanner").strip()
+    location = resolve_location(conn, scanner_id=device, location_id=location_id)
     stock = location_stock(conn, barcode, location["location_id"])
     current_stock = stock["bestand"]
 
     quantity = barcode["scan_menge"]
     action = barcode["scan_aktion"]
+    if type(quantity) is not int or not 1 <= quantity <= 1_000_000:
+        return {"ok": False, "error": "invalid_quantity"}, None
+    if best_before and action != "einlagern":
+        return {"ok": False, "error": "invalid_action"}, None
     if action == "entnehmen":
         if current_stock < quantity:
             print(f"NICHT GENUG BESTAND: {barcode['name']} | Bestand: {current_stock} | Barcode-Menge: {quantity}")
@@ -158,6 +238,8 @@ def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offlin
         "SELECT wert FROM einstellungen WHERE schluessel = 'benutzerkonten_aktiv'"
     ).fetchone()
     accounts_enabled = bool(accounts_row and accounts_row["wert"].lower() in ("1", "true", "yes", "on"))
+    if not accounts_enabled and (expected_session is not None or source == "ios-app"):
+        return {"ok": False, "error": "user_required"}, None
     if accounts_enabled:
         if offline:
             return {"ok": False, "error": "offline_user_unverified"}, None
@@ -178,11 +260,12 @@ def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offlin
                     WHERE selected.schluessel = 'aktiver_scanner_benutzer' AND u.aktiv = 1
                     """
                 ).fetchone()
-            if expected_session and (
-                not active_user or (active_user["id"], active_user["expires_at"]) != expected_session
-            ):
+            if active_user and active_user["expires_at"] <= int(time.time()):
+                active_user = None
+            observed = (active_user["id"], active_user["expires_at"]) if active_user else (0, 0)
+            if expected_session is not None and observed != expected_session:
                 return {"ok": False, "error": "user_required"}, None
-            if active_user and active_user["expires_at"] >= int(time.time()):
+            if active_user:
                 user_id, user_name = active_user["id"], active_user["name"]
         required = conn.execute(
             "SELECT wert FROM einstellungen WHERE schluessel = 'scanner_benutzer_erforderlich'"
@@ -199,11 +282,12 @@ def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offlin
         barcode["produkt_id"],
         change,
         location_id=location["location_id"],
-        scanner_id=location.get("scanner_id"),
+        scanner_id=location.get("scanner_id") or "",
+        best_before=best_before,
     )
     new_stock = stock_change["after"]
     total_stock = stock_change["total"]
-    conn.execute(
+    booking = conn.execute(
         """
         INSERT INTO buchungen (
             ean, produkt, aktion, zeitpunkt, menge, bestand_vorher,
@@ -215,6 +299,7 @@ def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offlin
          source, barcode["preis_cent"], barcode["waehrung"], user_id, user_name,
          location.get("scanner_id"), location["location_id"], location["location_name"], barcode["produkt_id"]),
     )
+    save_booking_dates(conn, booking.lastrowid, stock_change["dates"])
     if accounts_enabled and action == "entnehmen" and source in {"scanner", "scanner-api"}:
         if scanner_id:
             conn.execute("DELETE FROM scanner_sessions WHERE scanner_id=?", (scanner_id,))
@@ -228,6 +313,7 @@ def _book(conn, ean, scanner_id, location_id, source, user_id, user_name, offlin
         "location_id": location["location_id"],
         "location": location["location_name"],
         "location_stock": new_stock,
+        "stock": new_stock,
         "total_stock": total_stock,
     }, lambda: _notify_booking(barcode, quantity, action, new_stock, stock, current_stock)
 

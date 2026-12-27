@@ -37,7 +37,11 @@ try:
 
     dashboard_html = client.get("/dashboard").get_data(as_text=True)
     assert 'class="app-brand" href="/dashboard"' in dashboard_html
-    assert '<a href="/dashboard" class="active">' in dashboard_html
+    for path in ("/", "/dashboard", "/statistik", "/barcode"):
+        html = client.get(path).get_data(as_text=True)
+        active = re.findall(r'<a href="([^"]+)" class="active" aria-current="page"[^>]+aria-label="[^"]+">', html)
+        assert active == ["/dashboard" if path == "/" else path]
+        assert '<span class="nav-short">' in html
 
     expect(client.get("/service-worker.js"), 200)
     expect(client.get("/api/produkt-suche/not-an-ean"), 400)

@@ -26,6 +26,9 @@ for language in expected:
         key = line.split("=", 1)[0].strip()
         assert key not in seen, f"{source}:{number}: duplicate {key} (first at {seen.get(key)})"
         seen[key] = number
+    # Check shipped inventory labels directly, before German fallback can hide omissions.
+    inventory_keys = {k for k in reference_keys if not k.startswith("usage_")}
+    assert inventory_keys <= seen.keys(), (language, inventory_keys - seen.keys())
     translations = load_translations(language)
     assert set(translations) == reference_keys, language
     assert translations["language_name"]

@@ -1,6 +1,15 @@
 import sqlite3
 
 
+def _revision_trigger(name, operation, table, key, condition="1"):
+    # Keep only the latest change per key, including removed and re-added barcodes.
+    return f"""CREATE TRIGGER scan_{name} AFTER {operation} ON {table} WHEN {condition}
+               BEGIN
+                 DELETE FROM scan_changes WHERE scope={key};
+                 INSERT INTO scan_changes(scope) VALUES ({key});
+               END"""
+
+
 MIGRATIONS = [
     (
         1,
@@ -445,10 +454,105 @@ MIGRATIONS = [
             location_name TEXT NOT NULL, user_name TEXT NOT NULL, payload TEXT NOT NULL
         )""",
     ]),
+    (19, "Standort- und Produktindex für Inventuren", [
+        "CREATE INDEX IF NOT EXISTS idx_buchungen_standort_produkt ON buchungen(standort_id, produkt_id)",
+    ]),
+    (20, "Mindesthaltbarkeit und Bestandsbewegungen", [
+        """CREATE TABLE stock_dates (
+            product_id INTEGER NOT NULL, location_id INTEGER NOT NULL,
+            best_before TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),
+            PRIMARY KEY(product_id,location_id,best_before)
+        )""",
+        "CREATE INDEX stock_dates_due ON stock_dates(best_before)",
+        """CREATE TRIGGER clear_stock_dates AFTER DELETE ON standort_bestaende BEGIN
+            DELETE FROM stock_dates WHERE product_id=OLD.produkt_id AND location_id=OLD.standort_id;
+        END""",
+        """CREATE TABLE booking_dates (
+            booking_id INTEGER NOT NULL, best_before TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity>0),
+            PRIMARY KEY(booking_id,best_before)
+        )""",
+        """CREATE TABLE correction_reasons (
+            booking_id INTEGER PRIMARY KEY, reason TEXT NOT NULL, note TEXT NOT NULL
+        )""",
+        """CREATE TABLE completed_operations (
+            request_id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL,
+            completed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
+        "ALTER TABLE mobile_api_tokens ADD COLUMN location_id INTEGER",
+        "ALTER TABLE mobile_api_tokens ADD COLUMN device_label TEXT",
+        "ALTER TABLE mobile_einkaufsliste ADD COLUMN received_at DATETIME",
+        "ALTER TABLE bestands_umlagerungen ADD COLUMN product_name TEXT",
+        "ALTER TABLE bestands_umlagerungen ADD COLUMN source_name TEXT",
+        "ALTER TABLE bestands_umlagerungen ADD COLUMN destination_name TEXT",
+        "ALTER TABLE bestands_umlagerungen ADD COLUMN dated_units TEXT",
+        "ALTER TABLE bestands_umlagerungen ADD COLUMN scanner_id TEXT",
+        """UPDATE bestands_umlagerungen SET
+            product_name=(SELECT name FROM produkte WHERE id=produkt_id),
+            source_name=(SELECT name FROM standorte WHERE id=von_standort_id),
+            destination_name=(SELECT name FROM standorte WHERE id=zu_standort_id)""",
+        "CREATE INDEX transfers_time ON bestands_umlagerungen(zeitpunkt)",
+        "CREATE INDEX bookings_location_time ON buchungen(standort_id,zeitpunkt)",
+        """CREATE INDEX recorded_losses ON buchungen(zeitpunkt)
+            WHERE quelle='inventory-correction' AND menge<0 AND storniert=0""",
+    ]),
+    (21, "Offline-Abgleich, Scanprüfung und temporäre Scannermodi", [
+        """CREATE TABLE scan_changes (
+            revision INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL UNIQUE
+        )""",
+        "CREATE TABLE scan_instance (instance TEXT NOT NULL)",
+        "INSERT INTO scan_instance VALUES (lower(hex(randomblob(16))))",
+        """CREATE TABLE scan_modes (
+            scanner_id TEXT PRIMARY KEY COLLATE NOCASE, mode TEXT NOT NULL, token TEXT UNIQUE NOT NULL,
+            owner TEXT NOT NULL, location_id INTEGER NOT NULL, user_id INTEGER,
+            expires_at INTEGER NOT NULL, payload TEXT NOT NULL
+        )""",
+        """CREATE TABLE scan_reviews (
+            id INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, scanner_id TEXT NOT NULL,
+            ean TEXT NOT NULL, reason TEXT NOT NULL, scanned_at INTEGER, location_id INTEGER,
+            received_at INTEGER NOT NULL, resolved_at INTEGER, outcome TEXT,
+            resolved_by TEXT, booking_id INTEGER, detail TEXT
+        )""",
+        "CREATE INDEX review_queue ON scan_reviews(resolved_at,id)",
+        """CREATE TRIGGER scanner_reassigned AFTER UPDATE OF standort_id,aktiv ON scanner_geraete
+            WHEN OLD.standort_id<>NEW.standort_id OR OLD.aktiv<>NEW.aktiv BEGIN
+            DELETE FROM scan_modes WHERE scanner_id=OLD.scanner_id;
+            DELETE FROM scanner_sessions WHERE scanner_id=OLD.scanner_id;
+        END""",
+        """CREATE TRIGGER scan_accounts_reset AFTER UPDATE OF wert ON einstellungen
+            WHEN NEW.schluessel='benutzerkonten_aktiv' AND OLD.wert<>NEW.wert BEGIN
+            DELETE FROM scan_modes;
+            DELETE FROM scanner_sessions;
+        END""",
+        """CREATE TRIGGER scan_account_updated AFTER UPDATE OF aktiv,rolle ON benutzer
+            WHEN NEW.aktiv=0 OR OLD.rolle<>NEW.rolle BEGIN
+            DELETE FROM scan_modes WHERE user_id=OLD.id;
+            DELETE FROM scanner_sessions WHERE user_id=OLD.id;
+            UPDATE einstellungen SET wert='' WHERE schluessel IN
+              ('aktiver_scanner_benutzer','aktiver_scanner_benutzer_bis','aktiver_scanner_benutzer_quelle')
+              AND (SELECT CAST(wert AS INTEGER) FROM einstellungen
+                   WHERE schluessel='aktiver_scanner_benutzer')=OLD.id;
+        END""",
+        _revision_trigger("barcode_added", "INSERT", "produkt_barcodes", "'ean:'||NEW.ean"),
+        _revision_trigger("barcode_edited", "UPDATE", "produkt_barcodes", "'ean:'||NEW.ean",
+                          "OLD.produkt_id<>NEW.produkt_id OR OLD.menge<>NEW.menge OR OLD.aktion<>NEW.aktion"),
+        _revision_trigger("barcode_removed", "DELETE", "produkt_barcodes", "'ean:'||OLD.ean"),
+        _revision_trigger("device", "UPDATE", "scanner_geraete", "'pi:'||lower(NEW.scanner_id)",
+                          "OLD.standort_id<>NEW.standort_id OR OLD.aktiv<>NEW.aktiv"),
+        _revision_trigger("mode_start", "INSERT", "scan_modes", "'mode:'||lower(NEW.scanner_id)"),
+        _revision_trigger("mode_end", "DELETE", "scan_modes", "'mode:'||lower(OLD.scanner_id)"),
+        _revision_trigger("correction", "INSERT", "buchungen",
+                          "'count:'||NEW.standort_id||':'||NEW.produkt_id",
+                          "NEW.quelle='inventory-correction' AND NEW.produkt_id IS NOT NULL AND NEW.standort_id IS NOT NULL"),
+        _revision_trigger("accounts", "UPDATE", "einstellungen", "'accounts'",
+                          "NEW.schluessel='benutzerkonten_aktiv' AND OLD.wert<>NEW.wert"),
+    ]),
+    (22, "Push-Geräte an die App-Anmeldung binden", [
+        "ALTER TABLE mobile_push_devices ADD COLUMN api_token_id INTEGER",
+    ]),
 ]
 
 
-def run_migrations(conn: sqlite3.Connection) -> None:
+def run_migrations(conn: sqlite3.Connection, *, quiet=False) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -478,7 +582,8 @@ def run_migrations(conn: sqlite3.Connection) -> None:
                     (version, name),
                 )
 
-            print(f"Migration {version} abgeschlossen: {name}")
+            if not quiet:
+                print(f"Migration {version} abgeschlossen: {name}")
 
         except sqlite3.Error as exc:
             raise RuntimeError(

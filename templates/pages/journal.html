@@ -1,0 +1,87 @@
+{% include "fragments/page_start.html" %}
+{% set losses = filters.view == 'losses' %}
+<div class="page-hero">
+    <div><div class="eyebrow">{{ t('booking_history') }}</div><h1>{{ t('losses' if losses else 'journal') }}</h1>
+        {% if losses %}<p>{{ t('losses_hint') }}</p>{% endif %}
+    </div>
+    <div class="work-row">
+        <a class="button filter" href="{{ switch }}">{{ t('journal' if losses else 'losses') }}</a>
+        <a class="button plus" href="{{ export }}">{{ t('csv_export') }}</a>
+    </div>
+</div>
+<form class="card work-row" action="/journal">
+    {% if losses %}<input type="hidden" name="view" value="losses">{% endif %}
+    {% for key, label, options in [('location_id','location',locations), ('product_id','product',products)] %}
+    <label>{{ t(label) }} <select name="{{ key }}"><option value="">{{ t('all') }}</option>
+        {% for option in options %}<option value="{{ option.id }}" {% if option.id|string == filters[key] %}selected{% endif %}>{{ product_label(option) if key == 'product_id' else option.name }}</option>{% endfor %}
+    </select></label>
+    {% endfor %}
+    <label>{{ t('user') }} <input name="person" value="{{ filters.person }}"></label>
+    {% if not losses %}
+    <label>{{ t('scanner_name') }} · ID <input name="scanner" value="{{ filters.scanner }}"></label>
+    <label>{{ t('action') }} <select name="kind"><option value="">{{ t('all') }}</option>
+        {% for key, label in kinds.items() %}<option value="{{ key }}" {% if filters.kind == key %}selected{% endif %}>{{ t(label) }}</option>{% endfor %}
+    </select></label>
+    {% endif %}
+    <label>{{ t('correction_reason') }} <select name="cause"><option value="">{{ t('all') }}</option>
+        {% for reason in reasons %}<option value="{{ reason }}" {% if filters.cause == reason %}selected{% endif %}>{{ t(reason) }}</option>{% endfor %}
+    </select></label>
+    {% if filters.currency %}
+    <label>{{ t('currency') }} <select name="currency">
+        <option value="">{{ t('all') }}</option><option selected>{{ filters.currency|upper }}</option>
+    </select></label>
+    {% endif %}
+    <label>{{ t('date_from') }} <input type="date" name="from" value="{{ filters['from'] }}"></label>
+    <label>{{ t('date_until') }} <input type="date" name="to" value="{{ filters.to }}"></label>
+    <button class="filter">{{ t('apply_filters') }}</button>
+    <a href="{{ '/journal?view=losses' if losses else '/journal' }}">{{ t('reset_filters') }}</a>
+</form>
+<div class="card">
+{% if filters.booking %}<p>{{ t('booking_history') }} #{{ filters.booking }}</p>{% endif %}
+{% for r in rows %}
+{% if losses %}
+<section class="work-item work-between">
+    <div>
+        <strong>{{ r.product }} · {{ r.location or '—' }}</strong>
+        <p>{{ t(r.cause) }} · <a href="{{ loss_details(r) }}">{{ t('booking_history') }} →</a></p>
+    </div>
+    <div>
+        <strong>{{ r.units }} × · {{ format_money(r.known_value_cent, r.currency) if r.units > r.unpriced else '—' }} {{ r.currency or '' }}</strong>
+        {% if r.unpriced %}<p class="date-badge due_week">{{ r.unpriced }} {{ t('unpriced') }}</p>{% endif %}
+    </div>
+</section>
+{% else %}
+<section class="work-item">
+    <div class="work-between">
+        <div>
+            <strong>{{ r.product }}</strong>
+            <span class="product-meta">· {{ r.stamp }} · {{ r.kind }} #{{ r.id }}</span>
+        </div>
+        {% if r.cancelled %}<span class="date-badge past_date">{{ t('cancelled') }}</span>{% endif %}
+    </div>
+    <div class="work-between">
+        {% if r.kind == 'transfer' %}
+        <div>{{ r.location or '—' }} → {{ r.destination or '—' }}</div>
+        <strong>{{ t('transfer') }} · {{ r.transferred }}</strong>
+        {% else %}
+        <div>{{ r.location or '—' }} · {{ r.stock_before if r.stock_before is not none else '—' }} → {{ r.stock_after if r.stock_after is not none else '—' }}</div>
+        <strong>{{ booking_action(r.action) }} · {{ '%+d'|format(r.delta) if r.delta is not none else '—' }}</strong>
+        {% endif %}
+    </div>
+    <div class="product-meta">
+        {{ r.person or '—' }}{% if r.scanner %} · {{ r.scanner }}{% endif %}
+        {% if r.ean %} · {{ r.ean }}{% endif %}
+        {% if r.best_before %} · {{ t('date_short') }} {{ r.best_before }}{% endif %}
+        {% if r.unit_price_cent %} · {{ format_money(r.unit_price_cent,r.currency) }}{% endif %}
+    </div>
+    {% if r.reason %}<p>{{ t(r.reason) }}{% if r.note %} · {{ r.note }}{% endif %}</p>
+    {% elif r.kind == 'inventory-correction' and (r.delta or 0) < 0 %}<p>{{ t('unclassified') }}</p>{% endif %}
+</section>
+{% endif %}
+{% else %}<p>{{ t('no_results') }}</p>{% endfor %}
+</div>
+<div class="work-between">
+    {% if previous %}<a class="button filter" href="{{ previous }}">{{ t('stocktake_back') }}</a>{% endif %}
+    {% if following %}<a class="button filter" href="{{ following }}">{{ t('stocktake_next') }}</a>{% endif %}
+</div>
+</body></html>

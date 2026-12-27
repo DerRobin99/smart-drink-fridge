@@ -98,11 +98,11 @@
             <input type="password" name="password" required autocomplete="current-password">
         </label>
         <button class="filter" name="action" value="reboot" type="submit"
-                onclick="return confirm('{{ t("reboot_confirm") }}');">
+                onclick="return confirm({{ t('reboot_confirm')|tojson|forceescape }});">
             ↻ {{ t("reboot_system") }}
         </button>
         <button class="minus" name="action" value="poweroff" type="submit"
-                onclick="return confirm('{{ t("poweroff_confirm") }}');">
+                onclick="return confirm({{ t('poweroff_confirm')|tojson|forceescape }});">
             ⏻ {{ t("power_off_system") }}
         </button>
     </form>

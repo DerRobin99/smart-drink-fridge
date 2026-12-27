@@ -31,7 +31,8 @@ with db:
     db.execute("INSERT INTO standorte(id,name,aktiv) VALUES(2,'Demo storage',1)")
     for i,(name,stock) in enumerate([('Sparkling water',12),('Cola',8),('Orange soda',6),('Apple spritzer',4),('Iced tea',3),('Lemonade',0)],1):
         db.execute('INSERT INTO produkte(id,name,bestand,mindestbestand,sollbestand,preis_cent,waehrung) VALUES(?,?,?,?,?,?,?)',(i,name,stock,3,12,120,'EUR'))
-        initialize_product_location(db,i,stock,3,12)
+        expiry = (datetime.now() + timedelta(days=i*5)).date().isoformat() if i <= 3 else None
+        initialize_product_location(db,i,stock,3,12,expiry)
         db.execute('INSERT INTO produkt_barcodes(ean,produkt_id,menge) VALUES(?,?,1)',('DEMO'+str(i),i))
         for days in (3,2,1):
             db.execute("""INSERT INTO buchungen(ean,produkt,aktion,zeitpunkt,menge,bestand_vorher,bestand_nachher,
@@ -40,8 +41,8 @@ with db:
                 ('DEMO'+str(i),name,'Manuell entnommen',(datetime.now()-timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S'),
                  -1,stock+days,stock+days-1,'web',120,'EUR',i,1,'Demo fridge'))
 db.close()
-app.config.update(MAX_CONTENT_LENGTH=16384, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_NAME='sdf_demo')
-READ = {'dashboard.index','products.produkt_detail','statistics.statistik','static','language.sprache','stocktake.stocktake'}
+app.config.update(PUBLIC_DEMO=True, MAX_CONTENT_LENGTH=16384, SESSION_COOKIE_SECURE=True, SESSION_COOKIE_NAME='sdf_demo')
+READ = {'dashboard.index','products.produkt_detail','statistics.statistik','static','language.sprache','stocktake.stocktake','dates.overview'}
 WRITE = {'inventory.bestand_aendern','stocktake.stocktake'}
 
 

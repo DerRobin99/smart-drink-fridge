@@ -1,0 +1,136 @@
+{% include "fragments/page_start.html" %}
+{% macro choose_location(name, label, selected=None) -%}
+<label>{{ t(label) }}
+    <select name="{{ name }}" required>
+        {% for location in locations %}
+        <option value="{{ location.id }}" {% if location.id|string == selected|string %}selected{% endif %}>{{ location.name }}</option>
+        {% endfor %}
+    </select>
+</label>
+{%- endmacro %}
+<div class="page-hero">
+    <div>
+        <div class="eyebrow">{{ t("locations_and_scanners") }}</div>
+        <h1>{{ t("multi_fridge_management") }}</h1>
+        <p>{{ t("multi_fridge_desc") }}</p>
+    </div>
+    <a class="button filter" href="/einstellungen">{{ t("back_to_settings") }}</a>
+</div>
+{% for category,message in get_flashed_messages(with_categories=true) %}
+<div class="success-message" role="status">{{ message }}</div>
+{% endfor %}
+{% if token %}
+<div class="card scanner-token">
+    <h2>{{ t("scanner_token_once") }}</h2>
+    <code>{{ token }}</code>
+    <p>{{ t("scanner_token_warning") }}</p>
+</div>
+{% endif %}
+<section class="card">
+    <h2>{{ t("locations") }}</h2>
+    <form method="post" action="/einstellungen/standorte/anlegen" class="work-row work-item">
+        <label>{{ t('location_name') }} <input name="name" required maxlength="100"></label>
+        <button class="plus">{{ t("create") }}</button>
+    </form>
+    <form method="post" action="/einstellungen/standorte/config" class="work-row work-item">
+        {{ choose_location("default_location_id","default_location",default_location) }}
+        <label>{{ t("shopping_lists") }}
+            <select name="shopping_list_scope">
+                <option value="shared" {% if shopping_scope=='shared' %}selected{% endif %}>{{ t("shopping_list_shared") }}</option>
+                <option value="separate" {% if shopping_scope=='separate' %}selected{% endif %}>{{ t("shopping_list_separate") }}</option>
+            </select>
+        </label>
+        <button class="filter">{{ t("save") }}</button>
+    </form>
+</section>
+<section class="card">
+    <h2>{{ t("scanner_devices") }}</h2>
+    <form method="post" action="/einstellungen/scanner/anlegen" class="work-row work-item">
+        <label>{{ t('scanner_name') }} <input name="name" required maxlength="100"></label>
+        <label>ID <input name="scanner_id" required pattern="[A-Za-z0-9._\-]{2,64}" placeholder="kitchen-1" maxlength="64"></label>
+        {{ choose_location("location_id","location",default_location) }}
+        <button class="plus">{{ t("create_scanner") }}</button>
+    </form>
+    {% if pending_scanners %}
+    <h3>{{ t("pending_scanner_pairings") }}</h3>
+    <p>{{ t("pending_scanner_pairings_desc") }}</p>
+    {% for scanner in pending_scanners %}
+    <form method="post" action="/einstellungen/scanner/kopplung/{{ scanner.scanner_id }}/bestaetigen" class="work-row work-item">
+        <strong>{{ scanner.name }}</strong><code>{{ scanner.scanner_id }}</code>
+        {{ choose_location("location_id","location",default_location) }}
+        <button class="plus">{{ t("approve_and_add") }}</button>
+    </form>
+    {% endfor %}
+    {% endif %}
+    <p>{{ t("local_scanner_discovery_desc") }}</p>
+    {% for scanner in scanners %}
+    <form id="scanner-{{ scanner.id }}" method="post" class="work-row work-item" action="/einstellungen/scanner/{{ scanner.id }}/bearbeiten">
+        <div class="location-identity">
+            <code>{{ scanner.scanner_id }}</code>
+            {% if scanner.lokal_erkannt %}<small>{{ t("automatically_detected") }}</small>{% endif %}
+            <p class="product-meta">{{ t("last_contact") }} · {{ scanner.letzter_kontakt or '—' }}</p>
+        </div>
+        <label>{{ t('scanner_name') }} <input name="name" required maxlength="100" value="{{ scanner.name }}"></label>
+        {{ choose_location("location_id","location",scanner.standort_id) }}
+        <label>{{ t("status") }}
+            <select form="scanner-{{ scanner.id }}" name="active">
+                <option value="1" {% if scanner.aktiv %}selected{% endif %}>{{ t("active") }}</option>
+                <option value="0" {% if not scanner.aktiv %}selected{% endif %}>{{ t("inactive") }}</option>
+            </select>
+        </label>
+        <button class="filter">{{ t("save") }}</button>
+    </form>
+    {% endfor %}
+</section>
+<section class="card">
+    <div class="work-between">
+        <h2>{{ t("transfer_stock") }}</h2>
+        <a href="/einstellungen/nachfuellen">{{ t("refill") }} →</a>
+    </div>
+    {% if locations|length < 2 %}<p>{{ t("need_two_locations") }}</p>
+    {% elif products %}
+    <form method="post" class="work-row work-item" action="/einstellungen/standorte/umlagern">
+        <input type="hidden" name="request_id" value="{{ request_id }}-transfer">
+        <label>{{ t("product") }} <select name="product_id" required>
+            {% for product in products %}<option value="{{ product.id }}">{{ product_label(product) }}</option>{% endfor %}
+        </select></label>
+        {{ choose_location("from_location_id","origin",locations[0].id) }}
+        {{ choose_location("to_location_id","destination",locations[1].id) }}
+        <label>{{ t("quantity") }} <input name="quantity" type="number" min="1" max="1000000" value="1" required></label>
+        <button class="filter">{{ t("transfer") }}</button>
+    </form>
+    {% else %}<p>{{ t("no_results") }}</p>{% endif %}
+</section>
+<section class="card">
+    <h2>{{ t("stock_by_location") }}</h2>
+    {% for stock in stocks %}
+    <form id="stock-{{ stock.produkt_id }}-{{ stock.standort_id }}" method="post" class="work-item work-row" action="/einstellungen/standorte/bestand">
+        <input type="hidden" name="request_id" value="{{ request_id }}-{{ stock.produkt_id }}-{{ stock.standort_id }}">
+        <input type="hidden" name="expected" value="{{ stock.bestand }}">
+        <input type="hidden" name="expected_minimum" value="{{ stock.mindestbestand }}">
+        <input type="hidden" name="expected_target" value="{{ stock.sollbestand }}">
+        <input type="hidden" name="product_id" value="{{ stock.produkt_id }}">
+        <input type="hidden" name="location_id" value="{{ stock.standort_id }}">
+        <div class="location-identity">
+            <a class="product-title" href="/produkt/{{ stock.produkt_id }}">{{ product_label(stock) }}</a>
+            <p>{{ stock.location_name }}</p>
+            {% if stock.bestand %}
+            <a href="/mhd?product_id={{ stock.produkt_id }}&amp;location_id={{ stock.standort_id }}" class="date-badge {{ date_status(stock.next_date) }}">
+                {% if stock.next_date %}{{ t("date_short") }} · {{ format_day(stock.next_date) }}{% else %}{{ t("undated") }}{% endif %}
+            </a>
+            {% endif %}
+        </div>
+        {% for field,label,amount in [('stock','stock',stock.bestand), ('minimum','minimum_stock',stock.mindestbestand), ('target','target_stock',stock.sollbestand)] %}
+        <label>{{ t(label) }}
+            <input name="{{ field }}" type="number" min="0" max="1000000" inputmode="numeric" value="{{ amount }}" required>
+        </label>
+        {% endfor %}
+        <details>
+            <summary>{{ t("correction_reason") }}</summary>
+            {% include 'fragments/reason.html' %}
+        </details>
+        <button class="filter">{{ t("save") }}</button>
+    </form>
+    {% else %}<p>{{ t("no_results") }}</p>{% endfor %}
+</section>
+</body></html>

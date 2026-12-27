@@ -19,6 +19,7 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y \
     libzbar0 \
+    libpq5 \
     libgl1 \
     libglib2.0-0 \
     pcscd \

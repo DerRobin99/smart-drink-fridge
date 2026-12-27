@@ -210,3 +210,32 @@ def consume_remote_command(scanner_id):
         return command
     except (OSError, ValueError, TypeError):
         return None
+
+
+def scan_feedback(details):
+    """Local edge-to-display channel that still works without the server."""
+    if details.get("queued"):
+        code = "queued"
+    elif details.get("ok"):
+        code = details.get("mode") or "booked"
+    else:
+        code = details.get("error", "rejected")
+    message = {"code": code, "at": time.time(), "count": details.get("count")}
+    path = data_dir() / "scan-feedback.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(message), encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        # A failed display must not cause the caller to repeat a booking.
+        pass
+
+
+def recent_feedback():
+    state = _read_object(data_dir() / "scan-feedback.json")
+    if (state and isinstance(state.get("code"), str)
+            and type(state.get("at")) in (float, int)
+            and 0 <= time.time() - state["at"] < 4):
+        return state
+    return None

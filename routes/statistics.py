@@ -1,6 +1,5 @@
 from flask import Blueprint, request
 from datetime import date, datetime, timedelta
-from math import ceil
 
 from utils.db import get_db
 from utils.render import render_page
@@ -84,7 +83,8 @@ def statistik():
         """
         WITH per_product AS (
             SELECT COALESCE(b.produkt_id, pb.produkt_id) AS product_id,
-                   MIN(b.zeitpunkt) AS first_booking,
+                   MIN(CASE WHEN b.storniert=0 AND b.quelle NOT IN ('storno','inventory-correction')
+                            THEN b.zeitpunkt END) AS first_booking,
                    -SUM(CASE
                        WHEN b.menge < 0 AND b.storniert = 0
                         AND b.quelle NOT IN ('storno', 'inventory-correction')
@@ -133,7 +133,9 @@ def statistik():
 
             if observation_days >= 7 and consumed > 0:
                 daily_rate = consumed / observation_days
-                days_left = max(1, ceil(row["bestand"] / daily_rate))
+                # Round up the exact ratio. Dividing by the floating-point
+                # daily rate can turn an exact 30 days into 30.000000000000004.
+                days_left = (row["bestand"] * observation_days + consumed - 1) // consumed
                 # Even valid large stocks can exceed Python's date range.
                 if days_left > (date.max - now.date()).days:
                     forecasts.append(forecast)
@@ -175,29 +177,21 @@ def statistik():
         ORDER BY datum DESC {day_limit}""", period_params,
     ).fetchall()
 
-    chart_days = conn.execute(
-        """
-        WITH RECURSIVE dates(day) AS (
-            SELECT date('now', 'localtime', '-13 days')
-            UNION ALL
-            SELECT date(day, '+1 day')
-            FROM dates
-            WHERE day < date('now', 'localtime')
-        ), daily_consumption AS (
-            SELECT date(zeitpunkt) AS day, -SUM(menge) AS consumed
-            FROM buchungen
-            WHERE menge < 0 AND storniert = 0
-              AND quelle NOT IN ('storno', 'inventory-correction')
-              AND date(zeitpunkt) BETWEEN date('now', 'localtime', '-13 days')
-                                     AND date('now', 'localtime')
-            GROUP BY date(zeitpunkt)
-        )
-        SELECT dates.day AS datum, COALESCE(daily_consumption.consumed, 0) AS verbrauch
-        FROM dates
-        LEFT JOIN daily_consumption ON daily_consumption.day = dates.day
-        ORDER BY dates.day
-        """
-    ).fetchall()
+    today = date.today()
+    first = today - timedelta(days=13)
+    daily = dict(conn.execute(
+        """SELECT date(zeitpunkt) AS day, -SUM(menge) AS consumed
+           FROM buchungen
+           WHERE menge < 0 AND storniert = 0
+             AND quelle NOT IN ('storno', 'inventory-correction')
+             AND date(zeitpunkt) BETWEEN ? AND ?
+           GROUP BY date(zeitpunkt)""",
+        (first.isoformat(), today.isoformat()),
+    ))
+    chart_days = []
+    for offset in range(14):
+        day = (first + timedelta(days=offset)).isoformat()
+        chart_days.append({"datum": day, "verbrauch": daily.get(day, 0)})
     chart_max = max(
         (day["verbrauch"] for day in chart_days),
         default=0,

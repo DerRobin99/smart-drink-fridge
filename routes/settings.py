@@ -1,13 +1,16 @@
 import hmac
 import os
 import re
+from contextlib import closing
 
 from flask import Blueprint, abort, flash, jsonify, redirect, request
 from translation import language_display_name, translate
 from utils.render import get_language
 
-from backup import BACKUP_FREQUENCIES, backup_schedule, list_backups
-from database import get_setting, get_settings, set_settings
+from backup import BACKUP_FREQUENCIES, backup_schedule, configured_backup_dir, list_backups
+from database import DB, get_setting, get_settings, set_settings
+from utils.storage.selection import current as current_database
+from routes.home_assistant import save_connection, shopping_lock
 from utils.auth import accounts_enabled, current_user
 from utils.db import get_db
 from utils.system_status import get_system_status
@@ -69,8 +72,11 @@ def create_settings_blueprint(
                 if request.form.get("ha_einkaufsliste_aktiv") == "on"
                 else "0"
             )
-            ha_url = request.form.get("ha_url", "").strip()
+            ha_url = request.form.get("ha_url")
             ha_token = request.form.get("ha_token", "").strip()
+            clear_ha = request.form.get("clear_ha_token") == "1"
+            if clear_ha:
+                enabled = "0"
 
             show_empty_products = (
                 "1"
@@ -134,43 +140,47 @@ def create_settings_blueprint(
                 conn.close()
                 return redirect("/einstellungen#backup")
 
-            conn.executemany(
-                """
-                INSERT INTO einstellungen (schluessel, wert)
-                VALUES (?, ?)
-                ON CONFLICT(schluessel) DO UPDATE SET wert=excluded.wert
-                """,
-                [
-                    ("ha_einkaufsliste_aktiv", enabled),
-                    ("ha_url", ha_url),
-                    ("ha_token", ha_token),
-                    ("show_empty_products", show_empty_products),
-                    ("theme_accent", accent_color.lower()),
-                    ("backup_enabled", backup_enabled),
-                    ("backup_frequency", backup_frequency),
-                    ("backup_time", backup_time),
-                    ("backup_weekday", str(backup_weekday)),
-                    ("backup_max_backups", str(backup_max_backups)),
-                    ("backup_max_age_days", str(backup_max_age_days)),
-                    ("default_currency", default_currency),
-                    ("checkout_mode_enabled", checkout_mode_enabled),
-                    ("host_control_enabled", host_control_enabled),
-                    ("display_show_user", display_show_user),
-                    ("display_show_booking", display_show_booking),
-                    ("display_show_inventory", display_show_inventory),
-                    ("display_rotate_seconds", str(display_rotate_seconds)),
-                ],
-            )
+            try:
+                with closing(conn), shopping_lock(), conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    save_connection(conn, ha_url, ha_token, clear=clear_ha,
+                                    expected_url=request.form.get("expected_ha_url"))
+                    conn.executemany(
+                        """
+                        INSERT INTO einstellungen (schluessel, wert)
+                        VALUES (?, ?)
+                        ON CONFLICT(schluessel) DO UPDATE SET wert=excluded.wert
+                        """,
+                        [
+                            ("ha_einkaufsliste_aktiv", enabled),
+                            ("show_empty_products", show_empty_products),
+                            ("theme_accent", accent_color.lower()),
+                            ("backup_enabled", backup_enabled),
+                            ("backup_frequency", backup_frequency),
+                            ("backup_time", backup_time),
+                            ("backup_weekday", str(backup_weekday)),
+                            ("backup_max_backups", str(backup_max_backups)),
+                            ("backup_max_age_days", str(backup_max_age_days)),
+                            ("default_currency", default_currency),
+                            ("checkout_mode_enabled", checkout_mode_enabled),
+                            ("host_control_enabled", host_control_enabled),
+                            ("display_show_user", display_show_user),
+                            ("display_show_booking", display_show_booking),
+                            ("display_show_inventory", display_show_inventory),
+                            ("display_rotate_seconds", str(display_rotate_seconds)),
+                        ],
+                    )
+            except ValueError as exc:
+                flash(translate(str(exc), get_language()), "error")
+                return redirect("/einstellungen")
 
-            conn.commit()
-            conn.close()
-
-            flash(translate("settings_saved_success", get_language()), "success"); return redirect("/einstellungen")
+            flash(translate("settings_saved_success", get_language()), "success")
+            return redirect("/einstellungen")
 
         settings = dict(conn.execute("SELECT schluessel,wert FROM einstellungen").fetchall())
         enabled = settings.get("ha_einkaufsliste_aktiv", "0").lower() in {"1", "true", "yes", "on"}
         ha_url = settings.get("ha_url", "")
-        ha_token = settings.get("ha_token", "")
+        ha_token_stored = bool(settings.get("ha_token") or settings.get("ha_token_encrypted"))
         show_empty_products = settings.get("show_empty_products", "1").lower() in {"1", "true", "yes", "on"}
         accent_color = settings.get("theme_accent", "#38bdf8")
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent_color):
@@ -189,17 +199,22 @@ def create_settings_blueprint(
 
         conn.close()
 
-        backup_path = settings.get("backup_path", "/data/backups")
-        backups = list_backups(backup_path)
+        try:
+            backups = list_backups(configured_backup_dir(settings))
+        except (OSError, ValueError, RuntimeError):
+            # A missing backup mount must not take down all settings.
+            backups = []
+            flash(translate("backup_settings_invalid", get_language()), "error")
         backup_config = backup_schedule()
         update_info = get_update_info()
         update_status = docker_update_status()
 
         return render_page(
             template_name="pages/settings.html",
+            database_label=current_database(DB).label,
             enabled=enabled,
             ha_url=ha_url,
-            ha_token=ha_token,
+            ha_token_stored=ha_token_stored,
             show_empty_products=show_empty_products,
             backups=backups,
             backup_config=backup_config,

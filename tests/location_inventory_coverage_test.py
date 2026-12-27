@@ -9,6 +9,7 @@ import location_inventory as inventory
 conn = sqlite3.connect(":memory:")
 conn.row_factory = sqlite3.Row
 conn.executescript("""
+CREATE TABLE stock_dates(product_id INTEGER, location_id INTEGER, best_before TEXT, quantity INTEGER);
 CREATE TABLE einstellungen (schluessel TEXT PRIMARY KEY, wert TEXT);
 CREATE TABLE standorte (id INTEGER PRIMARY KEY, name TEXT, aktiv INTEGER);
 CREATE TABLE scanner_geraete (scanner_id TEXT, name TEXT, standort_id INTEGER, aktiv INTEGER);

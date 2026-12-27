@@ -88,16 +88,16 @@ def weighted_average_cents(
     added_quantity,
     added_price_cents,
 ):
-    total_stock = existing_stock + added_quantity
-
-    if total_stock <= 0:
-        return 0
-
     total_value = (
         existing_stock * existing_price_cents
         + added_quantity * added_price_cents
     )
+    return average_cents(total_value, existing_stock + added_quantity)
 
+
+def average_cents(total_value, total_stock):
+    if total_stock <= 0:
+        return 0
     return int(
         (Decimal(total_value) / Decimal(total_stock)).quantize(
             Decimal("1"),

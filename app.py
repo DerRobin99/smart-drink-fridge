@@ -1,7 +1,8 @@
-from pathlib import Path
 import os
 import requests
 from flask import Flask, request, send_from_directory
+from werkzeug.exceptions import NotFound
+from werkzeug.routing import IntegerConverter
 from datetime import datetime, timezone
 
 from routes.backups import backup_bp
@@ -21,16 +22,37 @@ from routes.setup import setup_bp
 from routes.scanner_diagnostics import scanner_diagnostics_bp
 from routes.locations import locations_bp
 from routes.mobile_api import mobile_api_bp
+from routes.batches import batches_bp
+from routes.journal import journal_bp
+from routes.dates import dates_bp
+from routes.reviews import reviews_bp
+from routes.storage import storage_bp
+
+class DatabaseIDConverter(IntegerConverter):
+    """All integer URL parameters identify rows in signed 64-bit columns."""
+
+    regex = r"\d{1,19}"
+
+    def to_python(self, value):
+        number = super().to_python(value)
+        if number >= 2**63:
+            raise NotFound()
+        return number
+
 
 app = Flask(__name__)
+app.url_map.converters["int"] = DatabaseIDConverter
 app.secret_key = os.environ["SECRET_KEY"]
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
 )
+from utils.storage import finish_request
+from utils.storage.selection import Unavailable
 from utils.csrf import init_csrf
 init_csrf(app)
+app.teardown_request(finish_request)
 
 app.register_blueprint(setup_bp)
 app.register_blueprint(auth_bp)
@@ -40,11 +62,36 @@ app.register_blueprint(checkout_bp)
 app.register_blueprint(backup_bp)
 app.register_blueprint(mobile_api_bp)
 app.register_blueprint(dashboard_bp)
+app.register_blueprint(batches_bp)
+app.register_blueprint(journal_bp)
+app.register_blueprint(dates_bp)
+app.register_blueprint(reviews_bp)
+app.register_blueprint(storage_bp)
 app.register_blueprint(home_assistant_bp)
 from database import get_setting, init_db
 from translation import load_translations, normalize_language, available_languages, get_default_language
 
 init_db()
+
+
+@app.errorhandler(Unavailable)
+def unavailable(_error):
+    # Avoid rendering templates or loading the language from an unavailable DB.
+    headers = {"Retry-After": "5", "Cache-Control": "no-store"}
+    if request.path.startswith("/api/"):
+        return {"ok": False, "error": "database_unavailable"}, 503, headers
+    return "Datenbank vorübergehend nicht verfügbar. / Database temporarily unavailable.", 503, headers
+
+
+@app.errorhandler(400)
+@app.errorhandler(409)
+def workflow_error(error):
+    # Keep JSON endpoints and the application's existing response formats intact.
+    if request.blueprint not in {"batches", "dates", "journal", "reviews", "checkout", "stocktake",
+                                 "dashboard", "inventory", "products", "barcodes", "locations"}:
+        return error
+    return render_page(template_name="pages/workflow_error.html",
+                       message="workflow_conflict" if error.code == 409 else "workflow_invalid"), error.code
 
 
 @app.route("/service-worker.js")

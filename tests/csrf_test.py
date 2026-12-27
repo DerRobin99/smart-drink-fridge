@@ -137,7 +137,9 @@ class CsrfTests(unittest.TestCase):
         with closing(get_db()) as db, db:
             db.execute("INSERT OR IGNORE INTO scanner_geraete(scanner_id,name,standort_id,api_token_hash) VALUES('form-scanner','Form test',1,'synthetic-hash')")
         for path in ('/einstellungen','/einstellungen/benutzer','/einstellungen/standorte',
-                     '/einstellungen/nutzung','/einstellungen/inventur','/barcode','/konto'):
+                     '/einstellungen/nutzung','/einstellungen/inventur','/barcode','/konto',
+                     '/einstellungen/nachfuellen','/einstellungen/einkauf','/einstellungen/scans',
+                     '/mhd','/journal','/journal?view=losses','/konto/geraete'):
             with self.subTest(path=path):
                 response=self.client.get(path)
                 self.assertEqual(response.status_code,200)

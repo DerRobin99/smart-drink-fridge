@@ -1,0 +1,17 @@
+{% if not config.PUBLIC_DEMO and booking_location and locations|length > 1 %}
+<details class="device-picker">
+<summary>{{ t('device_location') }} · <strong>{{ booking_location.location_name }}</strong></summary>
+<form class="work-row" method="post" action="/geraet/standort">
+    <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+    <label>{{ t('device_location') }}
+        <select name="location_id">
+            <option value="">{{ t('default_location') }}</option>
+            {% for l in locations %}
+            <option value="{{ l.id }}" {% if request.cookies.get('fridge_location') == l.id|string %}selected{% endif %}>{{ l.name }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <button class="filter">{{ t('save') }}</button>
+</form>
+</details>
+{% endif %}

@@ -1,16 +1,17 @@
 """Scanner status and PIN login UI for a Nextion NX4832K035."""
 
 import os
+import requests
 import select
-import sqlite3
 import termios
 import time
 import unicodedata
 
 from werkzeug.security import check_password_hash
 
-from database import DB, init_db
-from scanner_client import remote_display_login, remote_display_state, server_url
+from database import get_db_connection, init_db
+from scanner_diagnostics import recent_feedback
+from scanner_client import remote_display_login, remote_display_state, remote_enabled
 from translation import normalize_language, translate
 from utils.auth import set_scanner_user
 
@@ -98,11 +99,10 @@ def _enabled(value):
 
 def display_state(now=None):
     """Read account state, active user, selectable users and latest scan."""
-    if server_url():
+    if remote_enabled():
         return remote_display_state()
     now = int(time.time() if now is None else now)
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection()
     settings = {
         row["schluessel"]: row["wert"]
         for row in conn.execute(
@@ -135,7 +135,7 @@ def display_state(now=None):
             active_id = int(settings.get("aktiver_scanner_benutzer", "0"))
         except (TypeError, ValueError):
             active_until = active_id = 0
-        if active_id and active_until >= now:
+        if 0 < active_id < 2**63 and active_until > now:
             user = conn.execute(
                 "SELECT id, name FROM benutzer WHERE id = ? AND aktiv = 1",
                 (active_id,),
@@ -158,12 +158,15 @@ def display_state(now=None):
         FROM produkte
         """
     ).fetchone()
+    mode = conn.execute("SELECT mode FROM scan_modes WHERE scanner_id=? AND expires_at>?",
+                        (os.getenv("SCANNER_ID", "local-scanner"), now)).fetchone()
     conn.close()
     try:
         rotate_seconds = min(120, max(3, int(settings.get("display_rotate_seconds", "10"))))
     except (TypeError, ValueError):
         rotate_seconds = 10
     return {
+        "scan_mode": mode["mode"] if mode else None,
         "accounts_enabled": accounts,
         "user_required": required,
         "user": dict(user) if user else None,
@@ -180,7 +183,7 @@ def display_state(now=None):
 
 def authenticate_user_pin(user_id, pin):
     """Verify the existing password/PIN hash and select the scanner user."""
-    if server_url():
+    if remote_enabled():
         try:
             return remote_display_login(user_id, pin, USER_SECONDS)
         except Exception as exc:
@@ -188,8 +191,7 @@ def authenticate_user_pin(user_id, pin):
             return False
     if len(pin) < 4:
         return False
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection()
     user = conn.execute(
         "SELECT id, password_hash FROM benutzer WHERE id = ? AND aktiv = 1",
         (user_id,),
@@ -197,8 +199,7 @@ def authenticate_user_pin(user_id, pin):
     conn.close()
     if user is None or not check_password_hash(user["password_hash"], pin):
         return False
-    set_scanner_user(user["id"], duration_seconds=USER_SECONDS, source="display")
-    return True
+    return set_scanner_user(user["id"], duration_seconds=USER_SECONDS, source="display")
 
 
 class Nextion:
@@ -381,9 +382,13 @@ class StatusDisplay:
             d.button(130, 116, 220, 28, tr("display_pin_login"), ACCENT)
 
         d.fill(8, 156, 464, 156, PANEL)
-        if state["show_booking"]:
+        if state.get("scan_mode"):
+            d.text(18, 160, 444, 24, tr(state["scan_mode"]), ACCENT, PANEL, 1, 1)
+        elif state["show_booking"]:
             d.text(18, 160, 444, 24, tr("display_last_scanner_booking"), MUTED, PANEL, 1, 1)
-        if not state["show_booking"]:
+        if state.get("scan_mode"):
+            d.text(18, 215, 444, 42, tr("scan_wait"), WHITE, PANEL, 1, 1)
+        elif not state["show_booking"]:
             d.text(18, 215, 444, 42, tr("display_booking_hidden"), MUTED, PANEL, 1, 1)
         elif booking is None:
             d.text(18, 215, 444, 42, tr("display_no_scan"), MUTED, PANEL, 1, 1)
@@ -400,6 +405,16 @@ class StatusDisplay:
         if time.monotonic() < self.message_until:
             d.fill(8, 282, 464, 30, PANEL)
             d.text(18, 282, 444, 30, self.message, ORANGE, PANEL, 1, 1)
+
+    def render_feedback(self, feedback):
+        code = feedback["code"]
+        known = {"queued", "user_required", "unknown_barcode", "insufficient_stock",
+                 "booked", "stocktake", "cart"}
+        label = tr("refill") if code == "refill" else tr("feedback_" + (code if code in known else "review"))
+        if feedback.get("count") is not None:
+            label += " " + str(feedback["count"])
+        color = GREEN if code in {"booked", "stocktake", "cart", "refill"} else ORANGE if code == "queued" else RED
+        self.display.text(18, 201, 444, 42, label, color, PANEL, 1, 1)
 
     def render_inventory(self, state):
         self.header(tr("display_inventory"))
@@ -461,9 +476,21 @@ class StatusDisplay:
                 self.render_pin_fields(message)
             self.last_signature = signature
             return
+        feedback = recent_feedback()
+        if feedback and self.mode == "status":
+            if self.last_signature != ("feedback", feedback["at"]):
+                self.header()
+                self.render_feedback(feedback)
+                self.last_signature = ("feedback", feedback["at"])
+            self.status_page = "main"
+            self.last_page_change = time.monotonic()
+            return
         state = display_state()
+        if state.get("scan_mode"):
+            self.status_page = "main"
         if (
             self.mode == "status"
+            and not state.get("scan_mode")
             and state["show_inventory"]
             and time.monotonic() - self.last_page_change >= state["rotate_seconds"]
         ):
@@ -475,7 +502,7 @@ class StatusDisplay:
             len(self.pin), state["user"]["id"] if state["user"] else None,
             state["booking"]["id"] if state["booking"] else None,
             tuple((user["id"], user["name"]) for user in state["users"]),
-            state["show_user"], state["show_booking"], state["show_inventory"],
+            state["show_user"], state["show_booking"], state["show_inventory"], state.get("scan_mode"),
             tuple(state["inventory"].items()),
             self.message if time.monotonic() < self.message_until else "",
         )
@@ -549,16 +576,25 @@ class StatusDisplay:
         self.display.initialize()
         try:
             while True:
-                for event in self.display.events():
-                    self.handle_touch(*event)
-                self.render()
+                try:
+                    for event in self.display.events():
+                        self.handle_touch(*event)
+                    self.render()
+                except requests.RequestException:
+                    self.pin = ""
+                    self.mode = "status"
+                    if self.last_signature != ("offline",):
+                        self.header()
+                        self.display.text(18, 186, 444, 42, tr("offline"), ORANGE, PANEL, 1, 1)
+                        self.last_signature = ("offline",)
+                    time.sleep(0.5)
                 time.sleep(0.08)
         finally:
             self.display.close()
 
 
 def run():
-    if not server_url():
+    if not remote_enabled():
         init_db()
     while True:
         try:

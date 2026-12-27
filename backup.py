@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import closing
 import re
 import shutil
 import sqlite3
@@ -11,6 +12,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from database import DB, get_setting, get_settings, set_setting
+from migrations import MIGRATIONS, run_migrations
+from utils.auth import invalidate_logins
+from utils.storage import open_profile
+from utils.storage.selection import lock, selected, sync
+from utils.storage.switch import portable_copy
+from utils.storage.transfer import check_copy, check_schema, load_server, sequences
 
 
 ALLOWED_BACKUP_ROOTS = (
@@ -26,6 +33,13 @@ BACKUP_FREQUENCIES = {
 _scheduler_thread = None
 _scheduler_lock = threading.Lock()
 _backup_operation_lock = threading.Lock()
+
+
+def configured_backup_dir(settings=None):
+    # Older installations may still carry migration 1's pre-volume default.
+    read = get_setting if settings is None else settings.get
+    path = read("backup_path", "/data/backups")
+    return "/data/backups" if path in ("", "/backups", "/backups/") else path
 
 
 def validate_backup_path(backup_dir: str | Path, *, writable=True) -> Path:
@@ -78,23 +92,22 @@ def test_backup_path(backup_dir: str | Path) -> dict:
 
 
 def check_database(database_path: str | Path) -> tuple[bool, str]:
-    database = Path(database_path).resolve()
-
-    if not database.is_file():
+    anchor = Path(database_path).absolute()
+    if not anchor.parent.is_dir():
         return False, "Datenbankdatei wurde nicht gefunden."
-
-    connection = sqlite3.connect(
-        f"file:{database}?mode=ro",
-        uri=True,
-        timeout=30,
-    )
-
-    try:
-        result = connection.execute("PRAGMA integrity_check").fetchone()
-        message = result[0] if result else "Keine Antwort"
-        return message == "ok", message
-    finally:
-        connection.close()
+    with lock(anchor) as handle:
+        profile = selected(anchor, handle)
+        if profile.engine != "sqlite":
+            with closing(open_profile(anchor, profile)) as db:
+                check_schema(db)
+            return True, "ok"
+        database = profile.path(anchor)
+        if not database.is_file():
+            return False, "Datenbankdatei wurde nicht gefunden."
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            result = db.execute("PRAGMA integrity_check").fetchone()
+            message = result[0] if result else "Keine Antwort"
+            return message == "ok", message
 
 
 def create_backup(
@@ -102,42 +115,28 @@ def create_backup(
     backup_dir: str | Path = "/data/backups",
     comment: str | None = None,
 ) -> dict:
-    database = Path(database_path).resolve()
+    anchor = Path(database_path).absolute()
+    with lock(anchor) as handle:
+        return _backup_selected(anchor, selected(anchor, handle), backup_dir, comment)
+
+
+def _backup_selected(anchor, profile, backup_dir, comment):
     destination_dir = validate_backup_path(backup_dir)
-
-    if not database.is_file():
-        raise FileNotFoundError(
-            f"Datenbank wurde nicht gefunden: {database}"
-        )
-
-    integrity_ok, integrity_message = check_database(database)
-    if not integrity_ok:
-        raise ValueError(f"Quelldatenbank ist beschädigt: {integrity_message}")
-
+    if profile.engine == "sqlite" and not profile.path(anchor).is_file():
+        raise FileNotFoundError("Datenbank wurde nicht gefunden.")
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
     destination = destination_dir / f"smart-drink-fridge_{timestamp}.db"
     partial = destination.with_suffix(".partial")
-
-    source_connection = sqlite3.connect(
-        f"file:{database}?mode=ro",
-        uri=True,
-        timeout=30,
-    )
+    with closing(open_profile(anchor, profile)) as source:
+        if profile.engine != "sqlite":
+            source.begin(write=False)
+        portable_copy(source, partial)
     try:
-        destination_connection = sqlite3.connect(partial)
-        try:
-            source_connection.backup(destination_connection)
-        finally:
-            destination_connection.close()
-        integrity_ok, integrity_message = check_database(partial)
-        if not integrity_ok:
-            raise ValueError(f"Sicherung ist beschädigt: {integrity_message}")
         partial.replace(destination)
+        sync(destination_dir)
     except Exception:
         partial.unlink(missing_ok=True)
         raise
-    finally:
-        source_connection.close()
 
     if not destination.is_file() or destination.stat().st_size == 0:
         destination.unlink(missing_ok=True)
@@ -149,8 +148,8 @@ def create_backup(
         "size_bytes": destination.stat().st_size,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "comment": comment or "",
-        "integrity_ok": integrity_ok,
-        "integrity_message": integrity_message,
+        "integrity_ok": True,
+        "integrity_message": "ok",
     }
 
 
@@ -161,26 +160,26 @@ def list_backups(
     backups = []
 
     for file in path.glob("*.db"):
-        if not managed_backup_file(file):
+        try:
+            if not managed_backup_file(file):
+                continue
+            stat = file.stat()
+        except FileNotFoundError:
+            # Retention can remove an old file while settings is open.
             continue
-
-        stat = file.stat()
         backups.append(
-            {
+            (stat.st_mtime_ns, {
                 "filename": file.name,
                 "path": str(file),
                 "size_bytes": stat.st_size,
                 "created_at": datetime.fromtimestamp(
                     stat.st_mtime
                 ).isoformat(timespec="seconds"),
-            }
+            })
         )
 
-    return sorted(
-        backups,
-        key=lambda item: item["created_at"],
-        reverse=True,
-    )
+    backups.sort(key=lambda item: (item[0], item[1]["filename"]), reverse=True)
+    return [entry for _, entry in backups]
 
 
 def cleanup_backups(
@@ -196,7 +195,7 @@ def cleanup_backups(
     }
     files = sorted(
         (file for file in path.glob("*.db") if managed_backup_file(file)),
-        key=lambda file: file.stat().st_mtime,
+        key=lambda file: (file.resolve() in protected, file.stat().st_mtime_ns, file.name),
         reverse=True,
     )
 
@@ -247,14 +246,19 @@ def _parse_datetime(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value)
-    except (TypeError, ValueError):
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is not None:
+            return parsed.astimezone().replace(tzinfo=None)
+        return parsed
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
 def backup_schedule(now: datetime | None = None) -> dict:
     """Return normalized automatic-backup settings and next execution."""
     now = now or datetime.now()
+    if now.tzinfo is not None:
+        now = now.astimezone().replace(tzinfo=None)
     settings = get_settings({
         "backup_enabled": "1",
         "backup_frequency": "daily",
@@ -273,6 +277,9 @@ def backup_schedule(now: datetime | None = None) -> dict:
     hour, minute = _parse_time(settings["backup_time"])
     weekday = _bounded_int(settings["backup_weekday"], 0, 0, 6)
     last_backup = _parse_datetime(settings["last_backup"])
+    if last_backup and last_backup > now:
+        # A corrected clock must not postpone backups until a future timestamp.
+        last_backup = None
 
     if frequency in {"6h", "12h"}:
         next_backup = (
@@ -326,7 +333,7 @@ def create_managed_backup(
 ) -> dict:
     """Create a backup, apply retention, and persist its result."""
     schedule = backup_schedule()
-    backup_path = get_setting("backup_path", "/data/backups")
+    backup_path = configured_backup_dir()
     try:
         with _backup_operation_lock:
             result = create_backup(DB, backup_path, comment)
@@ -334,7 +341,7 @@ def create_managed_backup(
                 backup_path,
                 max_backups=schedule["max_backups"],
                 max_age_days=schedule["max_age_days"],
-                protected_paths=protected_paths,
+                protected_paths={*(protected_paths or ()), Path(backup_path) / result["filename"]},
             )
     except Exception as exc:
         set_setting("last_backup_status", "failed")
@@ -364,59 +371,55 @@ def restore_backup(
     database_path: str | Path = DB,
 ) -> dict:
     source_path = Path(backup_file).resolve()
-    destination_path = Path(database_path).resolve()
+    destination_path = Path(database_path).absolute()
 
     if not source_path.is_file():
         raise FileNotFoundError(f"Backup wurde nicht gefunden: {source_path}")
 
     with _backup_operation_lock:
-        source = sqlite3.connect(
-            f"file:{source_path}?mode=ro",
-            uri=True,
-            timeout=30,
-        )
+        # Prepare a private SQLite temporary file. No change to either the
+        # selected backup or the running database until migration and checks pass.
+        source = sqlite3.connect("", timeout=30)
         try:
-            integrity = source.execute("PRAGMA integrity_check").fetchone()
-            if not integrity or integrity[0] != "ok":
-                raise ValueError("Backup-Datenbank ist beschädigt.")
-
-            expected = sqlite3.connect(destination_path)
+            original = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True, timeout=30)
             try:
-                tables = expected.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-                ).fetchall()
-                for (table,) in tables:
-                    current_columns = {row[0] for row in expected.execute(
-                        "SELECT name FROM pragma_table_info(?)", (table,)
-                    )}
-                    backup_columns = {row[0] for row in source.execute(
-                        "SELECT name FROM pragma_table_info(?)", (table,)
-                    )}
-                    if not current_columns <= backup_columns:
-                        raise ValueError(f"Backup-Schema ist nicht kompatibel: {table}")
+                integrity = original.execute("PRAGMA integrity_check").fetchone()
+                if not integrity or integrity[0] != "ok":
+                    raise ValueError("Backup-Datenbank ist beschädigt.")
+                original.backup(source)
             finally:
-                expected.close()
+                original.close()
+            try:
+                versions = [r[0] for r in source.execute("SELECT version FROM schema_migrations ORDER BY version")]
+                if not versions or versions != [m[0] for m in MIGRATIONS][:len(versions)]:
+                    raise ValueError("Backup-Schema ist nicht kompatibel.")
+                run_migrations(source)
+            except (sqlite3.Error, RuntimeError) as exc:
+                raise ValueError("Backup-Schema ist nicht kompatibel.") from exc
 
-            backup_path = get_setting("backup_path", "/data/backups")
+            check_copy(source)
+
+            # Login IDs and revoked device tokens in a saved copy may be stale.
+            with source:
+                invalidate_logins(source)
+                source.execute("DELETE FROM scan_instance")
+                source.execute("INSERT INTO scan_instance VALUES(lower(hex(randomblob(16))))")
+            backup_path = configured_backup_dir()
             schedule = backup_schedule()
-            pre_restore = create_backup(
-                destination_path,
-                backup_path,
-                "pre_restore",
-            )
-            pre_restore["deleted"] = cleanup_backups(
-                backup_path,
-                max_backups=schedule["max_backups"],
-                max_age_days=schedule["max_age_days"],
-                protected_paths={source_path},
-            )
-
-            destination = sqlite3.connect(destination_path, timeout=30)
-            try:
-                source.backup(destination)
-                destination.commit()
-            finally:
-                destination.close()
+            with lock(destination_path, exclusive=True, wait=15) as handle:
+                profile = selected(destination_path, handle)
+                pre_restore = _backup_selected(destination_path, profile, backup_path, "pre_restore")
+                pre_restore["deleted"] = cleanup_backups(
+                    backup_path,
+                    max_backups=schedule["max_backups"],
+                    max_age_days=schedule["max_age_days"],
+                    protected_paths={source_path, Path(pre_restore["path"])},
+                )
+                with closing(open_profile(destination_path, profile)) as destination:
+                    if profile.engine == "sqlite":
+                        source.backup(destination)
+                    else:
+                        load_server(source, destination, sequences(source), restore=True)
         finally:
             source.close()
 

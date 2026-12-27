@@ -108,8 +108,8 @@ class StocktakeTests(unittest.TestCase):
             db.execute("""INSERT INTO benutzer(id,name,login_name,password_hash,rolle)
                           VALUES (1,'Admin','admin',?,'admin')""",
                        (generate_password_hash("test-only"),))
-        with self.client.session_transaction() as session:
-            session["user_id"] = 1
+        self.client.post("/anmelden", data={"login_name": "admin", "password": "test-only"})
+        self.csrf = self.client.get("/api/csrf").json["csrf_token"]
 
     def test_manual_stock_changes_are_logged_refresh_shopping_and_reject_stale_count(self):
         self._login_admin()
@@ -192,12 +192,27 @@ class StocktakeTests(unittest.TestCase):
         self.assertEqual(other.post('/einstellungen/inventur',data=dict(csrf_token=token,action='commit',draft=self.draft)).status_code,409)
         self.assertEqual(self.post('cancel',draft=self.draft).status_code,302)
 
+    def test_invalid_steps_and_out_of_range_location(self):
+        self.assertEqual(self.client.head('/einstellungen/inventur').status_code, 200)
+        self.assertEqual(self.post('start', location=2**64).status_code, 400)
+        self.start()
+        for step in ('²', '9' * 5000):
+            self.assertEqual(self.client.get('/einstellungen/inventur', query_string={'step': step}).status_code, 200)
+
+    def test_expired_draft_is_hidden_and_can_be_replaced(self):
+        self.start()
+        with closing(get_db()) as db, db:
+            db.execute('UPDATE stocktake_drafts SET created_at=0')
+        self.assertNotIn(b'Cola &lt;test&gt;', self.client.get('/einstellungen/inventur').data)
+        self.start()
+
     def test_permission_and_empty(self):
         set_setting('benutzerkonten_aktiv','1')
         self.assertEqual(self.client.get('/einstellungen/inventur').status_code,302)
         with closing(get_db()) as db,db:
             db.execute("INSERT INTO benutzer(id,name,login_name,password_hash,rolle,aktiv) VALUES(1,'User','u',?,'user',1)",(generate_password_hash('pw'),))
-        with self.client.session_transaction() as s:s['user_id']=1
+        self.client.post("/anmelden", data={"login_name": "u", "password": "pw"})
+        self.csrf = self.client.get("/api/csrf").json["csrf_token"]
         self.assertEqual(self.client.get('/einstellungen/inventur').status_code,403)
         set_setting('benutzerkonten_aktiv','0')
         with closing(get_db()) as db,db:db.execute('DELETE FROM produkte')

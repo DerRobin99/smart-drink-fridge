@@ -10,17 +10,10 @@ from pathlib import Path
 
 from gpiozero import Buzzer
 
-from database import DB, init_db
+from database import get_db_connection, init_db
 from scanner_booking import _beep, book_barcode
-from scanner_client import (
-    flush_queue,
-    pending_review_count,
-    poll_command,
-    publish_diagnostics,
-    remote_display_state,
-    server_url,
-)
-from scanner_diagnostics import consume_command, publish_local_scanner, read_status, write_status
+from scanner_client import EdgeSync, remote_display_state, remote_enabled
+from scanner_diagnostics import scan_feedback, consume_command, publish_local_scanner, write_status
 
 
 EVENT = struct.Struct("llHHI")
@@ -63,8 +56,7 @@ def find_device(configured=DEVICE):
 
 def local_user_state(now=None):
     now = int(time.time() if now is None else now)
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
+    conn = get_db_connection()
     rows = conn.execute(
         """SELECT schluessel, wert FROM einstellungen WHERE schluessel IN (
                'benutzerkonten_aktiv', 'scanner_benutzer_erforderlich',
@@ -81,13 +73,17 @@ def local_user_state(now=None):
     except (TypeError, ValueError):
         user_id = expires_at = 0
     user = None
-    if accounts and user_id and expires_at >= now:
+    if accounts and 0 < user_id < 2**63 and expires_at > now:
         row = conn.execute(
             "SELECT id, name FROM benutzer WHERE id=? AND aktiv=1", (user_id,)
         ).fetchone()
         user = dict(row) if row else None
+    mode = conn.execute("SELECT mode,token FROM scan_modes WHERE scanner_id=? AND expires_at>?",
+                        (os.getenv("SCANNER_ID", "local-scanner"), now)).fetchone()
     conn.close()
     return {
+        "scan_mode": mode["mode"] if mode else None,
+        "mode_token": mode["token"] if mode else "",
         "accounts_enabled": accounts,
         "user_required": required,
         "user": user,
@@ -96,16 +92,29 @@ def local_user_state(now=None):
 
 
 def user_state():
-    return remote_display_state() if server_url() else local_user_state()
+    return remote_display_state(input_only=True) if remote_enabled() else local_user_state()
 
 
 def session_key(state):
+    if state.get("scan_mode") in {"stocktake", "refill"}:
+        return "ungated"
     if not state.get("accounts_enabled") or not state.get("user_required"):
         return "ungated"
     user = state.get("user")
     if not user:
         return None
     return user.get("id"), state.get("user_expires_at")
+
+
+def observed_session(state):
+    """Keep optional NFC attribution stable while reading a HID line."""
+    if not state.get("accounts_enabled") or state.get("scan_mode") in {"stocktake", "refill"}:
+        return None
+    user = state.get("user")
+    if not user:
+        return (0, 0)
+    expiry = state.get("user_expires_at")
+    return (user["id"], expiry) if expiry is not None else None
 
 
 def decode_events(data, buffer=""):
@@ -131,11 +140,13 @@ def read_one_barcode(device, deadline):
     """Open the HID device only for the authenticated scan window."""
     barcode_buffer = ""
     pending = b""
+    # Let an in-progress HID line finish at a polling boundary.
+    line_deadline = deadline
     with open(device, "rb", buffering=0) as stream:
         poller = select.poll()
         poller.register(stream, select.POLLIN)
-        while time.time() < deadline:
-            events = poller.poll(min(500, max(1, int((deadline - time.time()) * 1000))))
+        while time.time() < line_deadline:
+            events = poller.poll(min(500, max(1, int((line_deadline - time.time()) * 1000))))
             if not events:
                 continue
             if any(flags & (select.POLLERR | select.POLLHUP | select.POLLNVAL) for _, flags in events):
@@ -147,11 +158,14 @@ def read_one_barcode(device, deadline):
             barcodes, barcode_buffer, pending = decode_events(pending, barcode_buffer)
             if barcodes:
                 return barcodes[0]
+            if barcode_buffer or pending:
+                line_deadline = deadline + 0.5
     return None
 
 
 def signal_blocked_scan(ean, buzzer):
     """Give unmistakable feedback without booking an unauthenticated scan."""
+    scan_feedback({"error": "user_required"})
     _beep(buzzer, count=3, duration=0.18)
     write_status(
         waiting_for_barcode=False,
@@ -167,29 +181,34 @@ def signal_blocked_scan(ean, buzzer):
 
 
 def run():
-    if not server_url():
+    if not remote_enabled():
         init_db()
-    publish_local_scanner()
+    next_heartbeat = 0
     buzzer = Buzzer(17)
     consumed_session = None
-    last_publish = 0.0
+    sync = EdgeSync() if remote_enabled() else None
+    cached = None
     write_status(running=True, scanner_mode="usb", started_at=int(time.time()), last_error=None)
     print("USB-Barcodescanner läuft; warte auf NFC-/PIN-Anmeldung …", flush=True)
     try:
         while True:
             try:
-                state = user_state()
+                if not sync and time.monotonic() >= next_heartbeat:
+                    publish_local_scanner()
+                    next_heartbeat = time.monotonic() + 30
+                try:
+                    state = user_state()
+                    cached = state
+                except OSError:
+                    # No credentials are inferred during an outage. Only previously
+                    # ungated, ordinary input may proceed to the offline queue.
+                    if not cached or cached.get("scan_mode") or cached.get("accounts_enabled"):
+                        raise
+                    state = cached
                 current_session = session_key(state)
-                now = time.monotonic()
                 command = consume_command()
-                if server_url() and now - last_publish >= 2:
-                    try:
-                        publish_diagnostics({**read_status(), "offline_review_count": pending_review_count()})
-                        flush_queue(limit=1)
-                        command = poll_command() or command
-                    except Exception as exc:
-                        print(f"Diagnose-Synchronisierung fehlgeschlagen: {exc}", flush=True)
-                    last_publish = now
+                if sync and not command:
+                    command = sync.command()
                 if command and command.get("type") == "sound":
                     count = {"success": 1, "warning": 2, "error": 3}.get(command.get("pattern"), 2)
                     _beep(buzzer, count=count)
@@ -205,11 +224,13 @@ def run():
                     if blocked_ean:
                         signal_blocked_scan(blocked_ean, buzzer)
                     continue
-                if current_session == consumed_session:
+                if current_session == consumed_session and not state.get("scan_mode"):
                     time.sleep(POLL_SECONDS)
                     continue
-                expires_at = state.get("user_expires_at")
-                deadline = float(expires_at) if expires_at else time.time() + 120
+                expires_at = state.get("user_expires_at") if isinstance(current_session, tuple) else None
+                # Poll the mode and diagnostics regularly, including while the
+                # reader is idle. A 120 s blocking read used to stall replay.
+                deadline = min(float(expires_at or time.time() + 120), time.time() + 2)
                 device = find_device()
                 write_status(
                     running=True,
@@ -222,13 +243,22 @@ def run():
                 print(f"Scanner für Benutzer freigegeben: {device}", flush=True)
                 ean = read_one_barcode(device, deadline)
                 if ean:
-                    if session_key(user_state()) != current_session:
-                        signal_blocked_scan(ean, buzzer)
-                        continue
-                    if isinstance(current_session, tuple):
-                        successful = book_barcode(ean, buzzer=buzzer, expected_session=current_session)
+                    options = {}
+                    if sync:
+                        # The server verifies both session and mode under its write lock.
+                        options["ticket"] = state.get("context", {}).get("ticket")
                     else:
-                        successful = book_barcode(ean, buzzer=buzzer)
+                        latest = user_state()
+                        options["local_mode_token"] = state.get("mode_token", "")
+                        if (session_key(latest) != current_session
+                                or observed_session(latest) != observed_session(state)
+                                or latest.get("mode_token") != state.get("mode_token")):
+                            signal_blocked_scan(ean, buzzer)
+                            continue
+                    observed = observed_session(state)
+                    if observed is not None and (not sync or options.get("ticket") or state.get("user_required")):
+                        options["expected_session"] = observed
+                    successful = book_barcode(ean, buzzer=buzzer, **options)
                     write_status(
                         waiting_for_barcode=False,
                         last_scan_at=int(time.time()),
@@ -239,14 +269,10 @@ def run():
                         consumed_session = (
                             current_session if current_session != "ungated" else None
                         )
-                        print(f"Scan abgeschlossen: {ean}; Scanner wieder gesperrt.", flush=True)
+                        print(f"Scan angenommen: {ean}", flush=True)
                 else:
-                    consumed_session = (
-                        current_session if current_session != "ungated" else None
-                    )
                     write_status(waiting_for_barcode=False)
-                    print("Scannerfenster nach 120 Sekunden geschlossen.", flush=True)
-            except (OSError, RuntimeError, ValueError) as exc:
+            except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
                 write_status(last_error=str(exc)[:300], last_error_at=int(time.time()))
                 print(f"USB-Scannerfehler: {exc}", flush=True)
                 time.sleep(2)
@@ -254,6 +280,8 @@ def run():
     except KeyboardInterrupt:
         print("USB-Scanner beendet.", flush=True)
     finally:
+        if sync:
+            sync.close()
         buzzer.close()
         write_status(running=False, waiting_for_barcode=False)
 

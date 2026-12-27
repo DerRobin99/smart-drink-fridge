@@ -1,11 +1,14 @@
+from contextlib import closing
+
 from flask import Blueprint, redirect, request
 
 from database import get_settings
-from location_inventory import resolve_location
-from utils.auth import accounts_enabled
+from utils.auth import accounts_enabled, end_browser_modes
 from utils.db import get_db
+from utils.operations import active_locations, valid_location, web_location
+from utils.redirects import safe_redirect
 from utils.render import render_page
-
+from utils.stock_dates import due_summary
 
 dashboard_bp = Blueprint("dashboard", __name__)
 
@@ -28,7 +31,7 @@ def index():
     show_empty = settings["show_empty_products"].lower() in {"1", "true", "yes", "on"}
 
     try:
-        booking_location = resolve_location(conn, scanner_id="")
+        booking_location = web_location(conn)
     except ValueError:
         booking_location = None
     location_id = booking_location["location_id"] if booking_location else None
@@ -37,6 +40,8 @@ def index():
         SELECT
             p.*,
             COALESCE(s.bestand, 0) AS booking_stock,
+            (SELECT MIN(best_before) FROM stock_dates
+             WHERE product_id=p.id AND location_id=s.standort_id) AS next_date,
             COUNT(pb.ean) AS barcode_count
         FROM produkte p
         LEFT JOIN standort_bestaende s ON s.produkt_id = p.id AND s.standort_id = ?
@@ -48,7 +53,7 @@ def index():
         sql += "\nWHERE p.bestand > 0"
 
     sql += """
-        GROUP BY p.id
+        GROUP BY p.id, s.bestand, s.standort_id
         ORDER BY p.name
     """
 
@@ -102,6 +107,9 @@ def index():
         """
     ).fetchall()
 
+    locations = active_locations(conn)
+    due = due_summary(conn)
+    open_scans = conn.execute("SELECT COUNT(*) FROM scan_reviews WHERE resolved_at IS NULL").fetchone()[0]
     conn.close()
 
     return render_page(
@@ -109,5 +117,21 @@ def index():
         produkte=produkte,
         buchungen=buchungen,
         summary=summary,
-        booking_location=booking_location,
+        booking_location=booking_location, locations=locations, due=due, open_scans=open_scans,
     )
+
+
+@dashboard_bp.post("/geraet/standort")
+def set_device_location():
+    value = request.form.get("location_id")
+    response = safe_redirect(request.form.get("next"), fallback="/dashboard")
+    if value:
+        with closing(get_db()) as conn:
+            location = valid_location(conn, value)
+        response.set_cookie("fridge_location", str(location), max_age=31536000,
+                            httponly=True, samesite="Lax", secure=request.is_secure)
+    else:
+        response.delete_cookie("fridge_location")
+    if value != request.cookies.get("fridge_location", ""):
+        end_browser_modes()
+    return response

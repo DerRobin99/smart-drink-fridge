@@ -86,6 +86,12 @@ try:
     )
     assert response.status_code == 302
     assert selected_path.is_file()
+    for browser, name in ((admin_client, "admin"), (user_client, "user")):
+        assert "/anmelden" in browser.get("/konto").location
+        assert browser.post(
+            "/anmelden", data={"login_name": name, "password": name + "-pass"}
+        ).status_code == 302
+        assert browser.get("/konto").status_code == 200
     conn = sqlite3.connect(database_file)
     assert conn.execute(
         "SELECT wert FROM einstellungen WHERE schluessel='restore_marker'"
@@ -250,6 +256,22 @@ try:
         assert sorted(row["verbrauch"] for row in context["chart_days"])[-2:] == [2, 3]
         forecast = next(row for row in context['forecasts'] if row['produkt_id'] == product_id)
         assert forecast['status'] == 'insufficient_data'
+
+    # Eleven drinks consumed in 30 days: 11 left lasts exactly 30 days.
+    # A fractional forecast must still round up to the next whole day.
+    with sqlite3.connect(database_file) as check:
+        check.execute("""INSERT INTO buchungen
+            (produkt_id,ean,produkt,aktion,zeitpunkt,menge,quelle,storniert)
+            VALUES (?,'checkout-code','Cola','Test',datetime('now','localtime'),-6,'web',0)""",
+            (product_id,))
+    for stock, expected_days in ((11, 30), (12, 33)):
+        with sqlite3.connect(database_file) as check:
+            check.execute('UPDATE produkte SET bestand=? WHERE id=?', (stock, product_id))
+        with patch('routes.statistics.render_page', return_value='ok') as render:
+            assert admin_client.get('/statistik?zeitraum=7').status_code == 200
+        forecast = next(row for row in render.call_args.kwargs['forecasts'] if row['produkt_id'] == product_id)
+        assert forecast['consumed_30_days'] == 11
+        assert forecast['days_left'] == expected_days, forecast
 
     with sqlite3.connect(database_file) as check:
         check.execute("UPDATE buchungen SET zeitpunkt='1900-bad' WHERE zeitpunkt=(SELECT MIN(zeitpunkt) FROM buchungen)")

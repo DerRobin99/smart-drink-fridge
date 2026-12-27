@@ -1,0 +1,82 @@
+{% include "fragments/page_start.html" %}
+<div class="page-hero">
+    <div><div class="eyebrow">{{ t('transfer_stock') }}</div><h1>{{ t('refill') }}</h1>
+        <p>{{ t('refill_hint' if source else 'need_two_locations') }}</p></div>
+    {% if current_user %}<a class="button filter" href="/einstellungen/standorte">{{ t('locations') }}</a>{% endif %}
+</div>
+{% for message in get_flashed_messages() %}<p class="success-message" role="status">{{ message }}</p>{% endfor %}
+{% if source %}
+{% if mode %}
+<div class="card mode-active" data-watch="/einstellungen/nachfuellen/scanner" data-edit="{{ edit }}">
+    <form method="post" class="work-row" action="/einstellungen/nachfuellen/scanner">
+        <input type="hidden" name="mode_token" value="{{ mode.token }}">
+        <strong>{{ mode.scanner_id }} · {{ names[source] }} → {{ names[target] }}</strong>
+        <time data-countdown="{{ mode.expires_at }}"></time>
+        <button type="submit" class="filter" name="action" value="cancel">{{ t('review_discard') }} · {{ t('release_scanner') }}</button>
+    </form>
+    <a hidden class="pending" href="/einstellungen/nachfuellen">{{ t('scan_updated') }}</a>
+</div>
+<script src="{{ url_for('static', filename='live-scan.js', v=current_version) }}" defer></script>
+{% else %}
+<form class="card work-row">
+    {% for key, title, selected in [('source','origin',source),('target','destination',target)] %}
+    <label>{{ t(title) }} <select name="{{ key }}">
+        {% for l in locations %}<option value="{{ l.id }}" {% if l.id == selected %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
+    </select></label>
+    {% endfor %}
+    <button class="filter">{{ t('apply_filters') }}</button>
+</form>
+{% endif %}
+{% if conflict %}<p class="error-message" role="alert">{{ t('refill_conflict') }}</p>{% endif %}
+<div class="card">
+    <div class="work-row" id="refill-tools" hidden>
+        <label>{{ t('scan_barcode') }} <input id="scan-input" autocomplete="off" data-unknown="{{ t('feedback_unknown_barcode') }}"></label>
+        <button type="button" class="filter" id="suggest">{{ t('use_suggestions') }}</button>
+        <button type="button" class="filter" id="clear">{{ t('reset_filters') }}</button>
+        <p id="scan-result" role="status"></p>
+        <script type="application/json" id="refill-barcodes">{{ barcodes|tojson }}</script>
+    </div>
+    <form method="post" id="refill" autocomplete="off">
+        <input type="hidden" name="request_id" value="{{ request_id }}">
+        <input type="hidden" name="source" value="{{ source }}">
+        <input type="hidden" name="target" value="{{ target }}">
+        {% if mode %}
+        <input type="hidden" name="mode_token" value="{{ mode.token }}">
+        <input type="hidden" name="edit" value="{{ edit }}">
+        {% elif scanners and rows %}
+        <details>
+            <summary>{{ t('bind_scanner') }}</summary>
+            <div class="work-row">
+                <label>{{ t('scanner_name') }} <select name="scanner">
+                    {% for s in scanners %}<option value="{{ s.scanner_id }}">{{ s.name }} · {{ names[s.standort_id] }}</option>{% endfor %}
+                </select></label>
+                <button type="submit" formaction="/einstellungen/nachfuellen/scanner" class="filter">{{ t('bind_scanner') }} · 30 min</button>
+            </div>
+        </details>
+        {% endif %}
+        {% for row in rows %}
+        {% set amount = quantities.get(row.id,0) %}
+        {% set suggested = [row.available,[0,row.goal-row.current]|max]|min %}
+        <section class="work-item work-between {% if amount > row.available %}shortage{% endif %}">
+            <div>
+                <strong>{{ product_label(row) }}</strong>
+                <p class="product-meta">{{ names[source] }} · {{ row.available }} {% if row.next_date %}({{ t('date_short') }} {{ format_day(row.next_date) }}){% endif %}
+                    → {{ names[target] }} · {{ row.current }} / {{ row.goal }}</p>
+                <span>{{ t('suggested_qty') }} · {{ suggested }}</span>
+            </div>
+            <label>{{ t('quantity') }} <input type="number" inputmode="numeric" name="qty_{{ row.id }}"
+                min="0" max="{{ row.available }}" value="{{ amount }}" data-suggest="{{ suggested }}" data-name="{{ product_label(row) }}">
+                <span class="shortage-hint">{{ t('not_enough_stock') }}</span>
+            </label>
+        </section>
+        {% else %}<p>{{ t('no_results') }}</p>{% endfor %}
+        {% if rows %}<div class="work-row cart-total">
+            <strong>{{ names[source] }} → {{ names[target] }}</strong>
+            <output></output>
+            <button type="submit" class="plus">{{ t('transfer') }}</button>
+        </div>{% endif %}
+    </form>
+</div>
+<script src="{{ url_for('static', filename='batches.js', v=current_version) }}" defer></script>
+{% endif %}
+</body></html>

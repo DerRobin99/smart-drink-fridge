@@ -179,7 +179,10 @@ try:
     expect(client.get(f"/settings/backup/download/{filename}"), 200)
     expect(client.get("/settings/backup/download/missing.db"), 302)
     expect(client.post(f"/settings/backup/restore/{filename}"), 302)
+    assert "/anmelden" in client.get("/konto").location
+    expect(client.post("/anmelden", data={"login_name": "admin", "password": "1234"}), 302)
     expect(client.post(f"/settings/backup/delete/{filename}"), 302)
+    assert not (backup_dir / filename).exists()
     expect(client.post("/settings/backup/delete/missing.db"), 302)
     for file in backup_dir.glob("*"):
         file.unlink()

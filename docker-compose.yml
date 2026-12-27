@@ -107,6 +107,7 @@ services:
     environment:
       TZ: ${TIMEZONE:-Europe/Berlin}
       DATABASE_PATH: /data/getraenke.db
+      SECRET_KEY: ${SECRET_KEY}
       NEXTION_PORT: ${NEXTION_PORT:-/dev/serial0}
       NEXTION_BAUD: ${NEXTION_BAUD:-9600}
       NEXTION_USER_SECONDS: ${NEXTION_USER_SECONDS:-120}

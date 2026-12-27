@@ -1,12 +1,13 @@
 import os
+import sqlite3
 from translation import translate
 from utils.render import get_language
 
-from flask import Blueprint, flash, redirect, send_from_directory
+from flask import Blueprint, flash, redirect, send_from_directory, session
 
-from backup import create_managed_backup, managed_backup_file, restore_backup, validate_backup_path
+from backup import configured_backup_dir, create_managed_backup, managed_backup_file, restore_backup, validate_backup_path
 from pathlib import Path
-from database import DB, get_setting
+from database import DB
 from utils.auth import settings_admin_required
 
 
@@ -14,14 +15,21 @@ backup_bp = Blueprint("backups", __name__)
 
 
 def _backup_file(filename):
-    root = validate_backup_path(get_setting("backup_path", "/data/backups"), writable=False)
+    try:
+        root = validate_backup_path(configured_backup_dir(), writable=False)
+    except (OSError, ValueError, RuntimeError):
+        return None
     return root / Path(filename).name
 
 
 @backup_bp.post("/settings/backup/create")
 @settings_admin_required
 def backup_create():
-    create_managed_backup("manual")
+    try:
+        create_managed_backup("manual")
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        flash(translate("backup_last_failed", get_language()), "error")
+        return redirect("/einstellungen#backup")
 
     flash(translate("backup_created_success", get_language()), "success")
     return redirect("/einstellungen#backup")
@@ -32,7 +40,7 @@ def backup_create():
 def backup_download(filename):
     file_path = _backup_file(filename)
 
-    if not managed_backup_file(file_path):
+    if not file_path or not managed_backup_file(file_path):
         flash(translate("backup_not_found", get_language()), "error")
         return redirect("/einstellungen#backup")
 
@@ -48,7 +56,7 @@ def backup_download(filename):
 def backup_delete(filename):
     file_path = _backup_file(filename)
 
-    if managed_backup_file(file_path):
+    if file_path and managed_backup_file(file_path):
         os.remove(file_path)
         flash(translate("backup_deleted_success", get_language()), "success")
     else:
@@ -61,11 +69,16 @@ def backup_delete(filename):
 @settings_admin_required
 def backup_restore(filename):
     backup_file = _backup_file(filename)
-    if not managed_backup_file(backup_file):
+    if not backup_file or not managed_backup_file(backup_file):
         flash(translate("backup_not_found", get_language()), "error")
         return redirect("/einstellungen#backup")
 
-    restore_backup(backup_file, DB)
+    try:
+        restore_backup(backup_file, DB)
+    except (ValueError, sqlite3.Error, OSError):
+        flash(translate("restore_failed", get_language()), "error")
+        return redirect("/einstellungen#backup")
 
+    session.clear()
     flash(translate("backup_restored_success", get_language()), "success")
     return redirect("/einstellungen#backup")

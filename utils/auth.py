@@ -8,11 +8,36 @@ from functools import wraps
 
 from flask import abort, redirect, session
 
-from database import get_setting, set_setting
+from database import get_setting
 from utils.db import get_db
-
+from utils.scan_state import end_cart
 
 RFID_ENROLLMENT_SECONDS = 60
+
+# Fetch the login generation in the same statement as the account. A restore
+# can reuse a numeric ID for a different person. A database move, in contrast,
+# preserves both the account and its generation.
+SESSION_EPOCH_SQL = "COALESCE((SELECT wert FROM einstellungen WHERE schluessel='session_epoch'), '')"
+ACCOUNTS_SQL = """EXISTS (SELECT 1 FROM einstellungen WHERE schluessel='benutzerkonten_aktiv'
+                          AND LOWER(wert) IN ('1','true','yes','on'))"""
+LOGIN_USER_SQL = f"""SELECT b.*, {SESSION_EPOCH_SQL} AS session_epoch
+    FROM benutzer b WHERE b.aktiv=1 AND {ACCOUNTS_SQL} AND """
+
+
+def invalidate_logins(conn):
+    """Run inside the transaction disabling accounts or preparing a restore."""
+    conn.execute(
+        """INSERT INTO einstellungen(schluessel,wert) VALUES('session_epoch',?)
+           ON CONFLICT(schluessel) DO UPDATE SET wert=excluded.wert""",
+        (secrets.token_hex(16),),
+    )
+    conn.execute("UPDATE mobile_api_tokens SET widerrufen_am=CURRENT_TIMESTAMP WHERE widerrufen_am IS NULL")
+    conn.execute("UPDATE mobile_push_devices SET aktiviert=0 WHERE aktiviert=1")
+    conn.execute("DELETE FROM scan_modes")
+    conn.execute("DELETE FROM scanner_sessions")
+    conn.execute("""UPDATE einstellungen SET wert='' WHERE schluessel IN
+                    ('aktiver_scanner_benutzer','aktiver_scanner_benutzer_bis','aktiver_scanner_benutzer_quelle',
+                     'rfid_anlernen_token','rfid_anlernen_bis','rfid_anlernen_hash')""")
 
 
 def accounts_enabled(value=None):
@@ -133,54 +158,82 @@ def current_user(*, accounts_active=None):
     if not user_id or not (accounts_enabled() if accounts_active is None else accounts_active):
         return None
 
-    conn = get_db()
-    user = conn.execute(
-        """
-        SELECT id, name, login_name, rolle, aktiv,
-               CASE WHEN rfid_hash IS NULL THEN 0 ELSE 1 END AS has_rfid
-        FROM benutzer
-        WHERE id = ? AND aktiv = 1
-        """,
-        (user_id,),
-    ).fetchone()
-    conn.close()
+    with closing(get_db()) as conn:
+        user = conn.execute(
+            f"""
+            SELECT id, name, login_name, rolle, aktiv,
+                   CASE WHEN rfid_hash IS NULL THEN 0 ELSE 1 END AS has_rfid,
+                   {SESSION_EPOCH_SQL} AS session_epoch
+            FROM benutzer
+            WHERE id = ? AND aktiv = 1 AND {ACCOUNTS_SQL}
+            """,
+            (user_id,),
+        ).fetchone()
 
-    if user is None:
+    if user is None or user["session_epoch"] != session.get("session_epoch", ""):
         session.clear()
+        return None
     return user
 
 
 def set_scanner_user(user_id, duration_seconds=120, source="web", scanner_id=None):
-    if scanner_id:
-        conn = get_db()
-        try:
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # A PIN check may have overlapped an account shutdown.
+        if not conn.execute(
+            f"SELECT 1 FROM benutzer WHERE id=? AND aktiv=1 AND {ACCOUNTS_SQL}", (user_id,)
+        ).fetchone():
+            return False
+        expiry = int(time.time()) + duration_seconds
+        if scanner_id:
+            conn.execute("DELETE FROM scan_modes WHERE scanner_id=? AND mode='cart'", (scanner_id,))
             conn.execute(
                 """INSERT INTO scanner_sessions (scanner_id, user_id, expires_at) VALUES (?, ?, ?)
                    ON CONFLICT(scanner_id) DO UPDATE SET
                    user_id=excluded.user_id, expires_at=excluded.expires_at""",
-                (scanner_id, user_id, int(time.time()) + duration_seconds),
+                (scanner_id, user_id, expiry),
             )
-            conn.commit()
-        finally:
-            conn.close()
-        return
-    set_setting("aktiver_scanner_benutzer", user_id)
-    set_setting(
-        "aktiver_scanner_benutzer_bis",
-        int(time.time()) + duration_seconds,
-    )
-    set_setting("aktiver_scanner_benutzer_quelle", source)
+        else:
+            _local_login(conn, user_id, expiry, source)
+        return True
+
+
+def _local_login(conn, user_id, expiry, source):
+    # The scanner must never see a new account with the old session's expiry.
+    conn.execute("""DELETE FROM scan_modes WHERE mode='cart' AND scanner_id IN
+                    (SELECT scanner_id FROM scanner_geraete WHERE lokal_erkannt=1)""")
+    conn.executemany("""INSERT INTO einstellungen(schluessel,wert) VALUES(?,?)
+                         ON CONFLICT(schluessel) DO UPDATE SET wert=excluded.wert""", [
+        ("aktiver_scanner_benutzer", str(user_id)),
+        ("aktiver_scanner_benutzer_bis", str(expiry)),
+        ("aktiver_scanner_benutzer_quelle", source),
+    ])
 
 
 def clear_scanner_user():
-    set_setting("aktiver_scanner_benutzer", "")
-    set_setting("aktiver_scanner_benutzer_bis", "")
-    set_setting("aktiver_scanner_benutzer_quelle", "")
+    with closing(get_db()) as conn, conn:
+        _local_login(conn, "", "", "")
+
+
+def end_browser_modes():
+    if session.get("operation_owner") or session.get("stocktake_owner"):
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            carts = conn.execute("SELECT * FROM scan_modes WHERE owner=? AND mode='cart'",
+                                 (session.get("operation_owner"),)).fetchall()
+            for cart in carts:
+                end_cart(conn, cart)
+            conn.execute("DELETE FROM scan_modes WHERE owner=? AND mode='refill'",
+                         (session.get("operation_owner"),))
+            conn.execute("DELETE FROM scan_modes WHERE owner=? AND mode='stocktake'",
+                         (session.get("stocktake_owner"),))
 
 
 def login_user(user):
+    end_browser_modes()
     session.clear()
     session["user_id"] = user["id"]
+    session["session_epoch"] = user["session_epoch"]
     session.permanent = True
 
 

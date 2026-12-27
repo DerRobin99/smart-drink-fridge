@@ -9,6 +9,44 @@
   explicit transfers for moving drinks between reserve storage and a fridge.
 - Optional weekly installation reports, disabled by default.
 
+## Included in [server 1.16.0](https://github.com/DerRobin99/smart-drink-fridge/releases/tag/v1.16.0)
+
+- Switch between SQLite, PostgreSQL and MariaDB from the admin settings.
+  Create a safety copy, verify all application data and retain the prior
+  database. Use portable SQLite backups with every backend.
+  See [database migration and recovery](docs/database-migration.md).
+- Track best-before dates for individual quantities per location, including
+  stock already on the shelf. Highlight upcoming dates and keep dated
+  quantities consistent through transfers, corrections and cancellations.
+- Check delayed scans against confirmed scanner, barcode and count changes.
+  Review unresolved events in the browser. Show the latest scan outcome on
+  Nextion and distinguish success, queueing and rejection by sound.
+- Use one scanner for a stocktake draft, undo the last scan and recount
+  only the affected products after a concurrent stock change.
+- Choose a booking location per browser or app login. Receive partial
+  purchases and substitutions from the shared app shopping list.
+- Refill several products together, with target-based suggestions and
+  optional scanner input. Collect a mixed checkout basket after NFC or PIN.
+- Filter and export movement history, including transfers. Record reasons
+  for negative corrections and report loss quantities, costs and missing
+  prices separately by location, product and currency.
+- Correct rounding of whole days in the existing consumption forecast,
+  reduce stocktake database writes and speed up history queries.
+- Protect custom stock thresholds, reject stale product and barcode forms,
+  and round each product's purchase price once per receipt.
+- Keep the Home Assistant list API in sync with location settings, serialize
+  concurrent updates and keep stored credentials out of the settings form.
+- Preserve queued scan order, detect conflicting retries and end old logins
+  after a restore. Bind push registrations to the corresponding app login.
+
+The [inventory guide](docs/inventory-workflows.md) covers the stock and scanner changes.
+Native app releases are managed separately.
+
+## Included in server 1.15.x
+
+- Stocktake report archive with PDF downloads and independent report deletion.
+- Product redirect fixes and improved Docker updater compatibility and logging.
+
 ## Included in server 1.14.0
 
 - Guided stocktake with a review screen, corrections saved together and
@@ -19,17 +57,11 @@
 - Home Assistant list reconciliation, browser request protection, faster
   statistics and improved setup and mobile input validation.
 
-## Next release gates
+## Planned work
 
-- Public Android distribution is a separate release. It depends on completing
+- Public Android distribution depends on completing
   the required Google Play closed test and obtaining Google's approval. See the
   [Android test guide](docs/android-testing.md) for the documented status.
-
-## Under consideration
-
-- Refill suggestions for each fridge based on its target stock and the drinks
-  actually available in reserve. Buying drinks for reserve and moving them to
-  the fridge remain separate steps.
 
 Priorities may change with feedback. Published versions are listed under
 [Releases](https://github.com/DerRobin99/smart-drink-fridge/releases).

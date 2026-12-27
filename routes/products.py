@@ -1,13 +1,14 @@
 import requests
-from flask import Blueprint, current_app, jsonify, request, redirect, url_for
+from flask import Blueprint, jsonify, request, redirect, url_for
 
 from utils.db import get_db, link_legacy_barcode_bookings
+from utils.stock_dates import parse_date, date_rows, date_status
+from utils.operations import REASONS, active_locations, check_expected, positive, refresh_list, transaction, web_location
 from utils.money import (
     normalize_currency,
     parse_optional_price_cents,
     weighted_average_cents,
 )
-from routes.home_assistant import sync_home_assistant_shopping_list_data
 from utils.render import render_page
 from translation import translate
 from database import get_setting
@@ -31,9 +32,10 @@ def produkt():
     name = request.form.get("name", "").strip()
     try:
         bestand = int(request.form.get("bestand", ""))
+        best_before = parse_date(request.form.get("best_before"))
     except ValueError:
         return _message("error_invalid_quantity"), 400
-    if not 0 <= bestand <= 1_000_000 or not ean or not name:
+    if not 0 <= bestand <= 1_000_000 or not 1 <= len(ean) <= 128 or not name or (best_before and not bestand):
         return _message("error_invalid_barcode_or_quantity"), 400
     try:
         preis_cent = (
@@ -47,35 +49,33 @@ def produkt():
     except ValueError:
         return _message("error_invalid_price_or_currency"), 400
 
-    conn = get_db()
+    with transaction() as conn:
+        vorhanden = conn.execute(
+            "SELECT ean FROM produkt_barcodes WHERE ean = ?",
+            (ean,),
+        ).fetchone()
 
-    vorhanden = conn.execute(
-        "SELECT ean FROM produkt_barcodes WHERE ean = ?",
-        (ean,),
-    ).fetchone()
-
-    if vorhanden is None:
-        cursor = conn.execute(
-            """
-            INSERT INTO produkte
-            (name, bestand, preis_cent, waehrung)
-            VALUES (?, ?, ?, ?)
-            """,
-            (name, bestand, preis_cent, waehrung),
-        )
-        conn.execute(
-            """
-            INSERT INTO produkt_barcodes (ean, produkt_id, menge, aktion)
-            VALUES (?, ?, 1, 'entnehmen')
-            """,
-            (ean, cursor.lastrowid),
-        )
-        location_id = initialize_product_location(conn, cursor.lastrowid, bestand)
-        if bestand:
-            record_initial_stock(conn, cursor.lastrowid, location_id, ean, "web")
-
-    conn.commit()
-    conn.close()
+        if vorhanden is None:
+            location = web_location(conn, check_form=True)
+            cursor = conn.execute(
+                """
+                INSERT INTO produkte
+                (name, bestand, preis_cent, waehrung)
+                VALUES (?, ?, ?, ?)
+                """,
+                (name, bestand, preis_cent, waehrung),
+            )
+            conn.execute(
+                """
+                INSERT INTO produkt_barcodes (ean, produkt_id, menge, aktion)
+                VALUES (?, ?, 1, 'entnehmen')
+                """,
+                (ean, cursor.lastrowid),
+            )
+            location_id = initialize_product_location(conn, cursor.lastrowid, bestand, best_before=best_before,
+                                                      location_id=location["location_id"])
+            if bestand:
+                record_initial_stock(conn, cursor.lastrowid, location_id, ean, "web")
 
     return redirect("/")
 
@@ -83,73 +83,44 @@ def produkt():
 @products_bp.route("/produkt/<int:produkt_id>/bearbeiten", methods=["POST"])
 def produkt_bearbeiten(produkt_id):
 
+    positive(produkt_id)
     name = request.form.get("name", "").strip()
-    marke = request.form.get("marke", "").strip()
-    verpackungsinfo = request.form.get(
-        "verpackungsinfo",
-        ""
-    ).strip()
-
-    try:
-        mindestbestand = int(
-            request.form.get("mindestbestand", "0")
-        )
-    except ValueError:
-        mindestbestand = 0
-
-    try:
-        sollbestand = int(
-            request.form.get("sollbestand", "0")
-        )
-    except ValueError:
-        sollbestand = 0
-
     if not name:
         return redirect(url_for("products.produkt_detail", produkt_id=produkt_id))
 
-    mindestbestand = max(0, mindestbestand)
-    sollbestand = max(0, sollbestand)
-
-    if sollbestand < mindestbestand:
-        sollbestand = mindestbestand
-
-    conn = get_db()
-
-    conn.execute("BEGIN IMMEDIATE")
-    default_location = resolve_location(conn, scanner_id="")["location_id"]
-    conn.execute(
-        """
-        UPDATE produkte
-        SET
-            name = ?,
-            marke = ?,
-            verpackungsinfo = ?,
-            mindestbestand = ?,
-            sollbestand = ?
-        WHERE id = ?
-        """,
-        (
-            name,
-            marke,
-            verpackungsinfo,
-            mindestbestand,
-            sollbestand,
-            produkt_id
+    with transaction() as conn:
+        old = conn.execute(
+            "SELECT name,marke,verpackungsinfo,mindestbestand,sollbestand FROM produkte WHERE id=?",
+            (produkt_id,),
+        ).fetchone()
+        if not old:
+            return _message("error_product_not_found"), 404
+        check_expected(old, "name", "marke", "verpackungsinfo", "mindestbestand", "sollbestand")
+        marke = request.form.get("marke", old["marke"]).strip()
+        pack = request.form.get("verpackungsinfo", old["verpackungsinfo"]).strip()
+        minimum = positive(request.form.get("mindestbestand", old["mindestbestand"]), 1_000_000, 0)
+        target = max(minimum, positive(request.form.get("sollbestand", old["sollbestand"]), 1_000_000, 0))
+        conn.execute(
+            """UPDATE produkte SET name=?, marke=?, verpackungsinfo=?, mindestbestand=?, sollbestand=?
+               WHERE id=?""",
+            (name, marke, pack, minimum, target, produkt_id),
         )
-    )
+        if (minimum, target) != (old["mindestbestand"], old["sollbestand"]):
+            # Only propagate defaults to a location still using the previous pair.
+            default_location = resolve_location(conn, scanner_id="")["location_id"]
+            conn.execute(
+                """UPDATE standort_bestaende SET mindestbestand=?, sollbestand=?
+                   WHERE produkt_id=? AND standort_id=? AND mindestbestand=? AND sollbestand=?""",
+                (minimum, target, produkt_id, default_location, old["mindestbestand"], old["sollbestand"]),
+            )
 
-    conn.execute(
-        "UPDATE standort_bestaende SET mindestbestand=?, sollbestand=? WHERE produkt_id=? AND standort_id=?",
-        (mindestbestand, sollbestand, produkt_id, default_location),
-    )
-    conn.commit()
-    conn.close()
-
+    refresh_list()
     return redirect(url_for("products.produkt_detail", produkt_id=produkt_id))
 
 
 @products_bp.route("/produkt/<int:produkt_id>")
 def produkt_detail(produkt_id):
+    positive(produkt_id)
     zeitraum = request.args.get("zeitraum", "30")
 
     conn = get_db()
@@ -186,7 +157,8 @@ def produkt_detail(produkt_id):
         SELECT
             id,
             name,
-            marke
+            marke,
+            verpackungsinfo
         FROM produkte
         ORDER BY
             marke,
@@ -311,10 +283,17 @@ def produkt_detail(produkt_id):
            ON b.standort_id=s.id AND b.produkt_id=? WHERE s.aktiv=1 ORDER BY s.name""",
         (produkt_id,),
     ).fetchall()
+    lots = date_rows(conn, product_id=produkt_id)
+    for lot in lots:
+        lot["status"] = date_status(lot["best_before"])
+    locations = active_locations(conn)
+    booking_location = web_location(conn) if locations else None
+    local_stock = next((r["stock"] for r in correction_locations
+                        if booking_location and r["id"] == booking_location["location_id"]), 0)
     conn.close()
 
     return render_page(
-        template_name="pages/product.html",
+        template_name="pages/product.html", local_stock=local_stock, lots=lots, reasons=REASONS, locations=locations, booking_location=booking_location,
         produkt=produkt,
         barcodes=barcodes,
         alle_produkte=alle_produkte,
@@ -331,13 +310,8 @@ def produkt_detail(produkt_id):
 )
 def produkt_zusammenfuehren(quell_id):
 
-    try:
-        ziel_id = int(
-            request.form.get("ziel_id", "0")
-        )
-    except ValueError:
-        return _message("error_invalid_target_id"), 400
-
+    positive(quell_id)
+    ziel_id = positive(request.form.get("ziel_id"))
     if quell_id == ziel_id:
         return _message("error_cannot_merge_same_product"), 400
 
@@ -435,7 +409,7 @@ def produkt_zusammenfuehren(quell_id):
         INSERT INTO standort_bestaende
             (produkt_id, standort_id, bestand, mindestbestand, sollbestand)
         SELECT ?, standort_id, bestand, mindestbestand, sollbestand
-        FROM standort_bestaende WHERE produkt_id = ?
+        FROM standort_bestaende AS original WHERE produkt_id = ?
         ON CONFLICT(produkt_id, standort_id) DO UPDATE SET
             bestand = standort_bestaende.bestand + excluded.bestand,
             mindestbestand = MAX(standort_bestaende.mindestbestand, excluded.mindestbestand),
@@ -443,6 +417,12 @@ def produkt_zusammenfuehren(quell_id):
         """,
         (ziel_id, quell_id),
     )
+    conn.execute("""
+        INSERT INTO stock_dates(product_id,location_id,best_before,quantity)
+        SELECT ?,location_id,best_before,quantity FROM stock_dates AS original WHERE product_id=?
+        ON CONFLICT(product_id,location_id,best_before) DO UPDATE SET quantity=stock_dates.quantity+excluded.quantity
+    """, (ziel_id, quell_id))
+    conn.execute("UPDATE bestands_umlagerungen SET produkt_id=? WHERE produkt_id=?", (ziel_id, quell_id))
     conn.execute("DELETE FROM standort_bestaende WHERE produkt_id = ?", (quell_id,))
     recalculate_product_stock(conn, ziel_id)
 
@@ -457,40 +437,33 @@ def produkt_zusammenfuehren(quell_id):
 
     conn.commit()
     conn.close()
-    try:
-        sync_home_assistant_shopping_list_data()
-    except Exception as exc:
-        current_app.logger.warning("Home-Assistant-Sync fehlgeschlagen: %s", exc)
+    refresh_list()
+    return redirect(f"/produkt/{ziel_id}")
 
 
-    return redirect(
-        f"/produkt/{ziel_id}"
-    )
-
-
-
-
-@products_bp.route(
-    "/produkt/<int:produkt_id>/barcode/<ean>/loeschen",
-    methods=["POST"]
-)
-def barcode_loeschen(produkt_id, ean):
-    conn = get_db()
-    with conn:
-        removed = conn.execute(
-            "DELETE FROM produkt_barcodes WHERE produkt_id=? AND ean=? RETURNING produkt_id",
-            (produkt_id, ean),
+@products_bp.post("/produkt/<int:produkt_id>/barcode/loeschen")
+@products_bp.post("/produkt/<int:produkt_id>/barcode/<ean>/loeschen")
+def barcode_loeschen(produkt_id, ean=None):
+    positive(produkt_id)
+    if ean is None:
+        ean = request.form.get("ean", "")
+    if not 1 <= len(ean) <= 128:
+        return _message("error_invalid_barcode_or_quantity"), 400
+    with transaction() as conn:
+        barcode = conn.execute(
+            "SELECT produkt_id, menge, aktion FROM produkt_barcodes WHERE ean=?", (ean,)
         ).fetchone()
-        if removed:
-            link_legacy_barcode_bookings(conn, ean, produkt_id)
-
-    conn.close()
-
+        if barcode:
+            check_expected(barcode, "produkt_id", "menge", "aktion")
+            if barcode["produkt_id"] == produkt_id:
+                link_legacy_barcode_bookings(conn, ean, produkt_id)
+                conn.execute("DELETE FROM produkt_barcodes WHERE produkt_id=? AND ean=?", (produkt_id, ean))
     return redirect(url_for("products.produkt_detail", produkt_id=produkt_id))
 
 
 @products_bp.route("/produkt/<int:produkt_id>/loeschen", methods=["POST"])
 def produkt_loeschen(produkt_id):
+    positive(produkt_id)
     conn = get_db()
     conn.execute("BEGIN IMMEDIATE")
 
@@ -532,11 +505,7 @@ def produkt_loeschen(produkt_id):
     conn.commit()
     conn.close()
 
-    try:
-        sync_home_assistant_shopping_list_data()
-    except Exception as exc:
-        print(f"Home-Assistant-Sync fehlgeschlagen: {exc}")
-
+    refresh_list()
     return redirect("/")
 
 

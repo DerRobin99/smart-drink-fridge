@@ -12,7 +12,7 @@ os.environ.setdefault("SECRET_KEY", "ci-nfc-test-secret")
 
 import nfc_reader
 
-nfc_reader.server_url = lambda: ""
+nfc_reader.remote_enabled = lambda: ""
 
 
 with tempfile.TemporaryDirectory() as runtime_dir:
@@ -111,7 +111,7 @@ assert known_db.closed
 assert activation == {"user_id": 7, "duration_seconds": 120, "source": "nfc"}
 
 remote = {}
-nfc_reader.server_url = lambda: "http://server"
+nfc_reader.remote_enabled = lambda: "http://server"
 nfc_reader.remote_activate_uid = lambda uid: remote.update(uid=uid) or {
     "ok": True, "status": "activated", "user": {"name": "Remote User"}
 }
@@ -160,13 +160,13 @@ class FakeProcess:
 process = FakeProcess()
 uid_results = iter(["01ABFF", "01ABFF", nfc_reader.NoCardException("none", 0), RuntimeError("read"), KeyboardInterrupt()])
 originals = {name: getattr(nfc_reader, name) for name in (
-    "server_url", "init_db", "cleanup_pcscd_runtime_files", "wait_for_reader",
+    "remote_enabled", "init_db", "cleanup_pcscd_runtime_files", "wait_for_reader",
     "read_uid", "activate_uid",
 )}
 original_popen = nfc_reader.subprocess.Popen
 original_monotonic = nfc_reader.time.monotonic
 try:
-    nfc_reader.server_url = lambda: ""
+    nfc_reader.remote_enabled = lambda: ""
     nfc_reader.init_db = Mock()
     nfc_reader.cleanup_pcscd_runtime_files = Mock()
     nfc_reader.subprocess.Popen = lambda *_args, **_kwargs: process

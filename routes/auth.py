@@ -1,8 +1,10 @@
 import time
 import hmac
 import os
+import sqlite3
+from contextlib import closing
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -10,12 +12,15 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from database import get_setting, set_setting
 from translation import translate
 from utils.auth import (
+    LOGIN_USER_SQL,
     accounts_enabled,
     admin_required,
     current_user,
     consume_rfid_enrollment,
     hash_rfid,
+    invalidate_logins,
     login_user,
+    end_browser_modes,
     rfid_enrollment_status,
     start_rfid_enrollment,
 )
@@ -102,28 +107,24 @@ def login():
                 rfid_digest = ""
             if rfid_digest:
                 user = conn.execute(
-                    """
-                    SELECT *
-                    FROM benutzer
-                    WHERE rfid_hash = ? AND aktiv = 1
-                    """,
+                    LOGIN_USER_SQL + "b.rfid_hash = ?",
                     (rfid_digest,),
                 ).fetchone()
         else:
             login_name = request.form.get("login_name", "").strip()
             user_id = request.form.get("user_id", "").strip()
             password = request.form.get("password", "")
-            if user_id.isdigit():
+            if user_id:
+                # Numeric form fields can contain values outside the range
+                # that SQLite, PostgreSQL and MariaDB accept for account IDs.
+                number = int(user_id) if len(user_id) <= 19 and user_id.isdecimal() else 0
                 candidate = conn.execute(
-                    "SELECT * FROM benutzer WHERE id = ? AND aktiv = 1",
-                    (int(user_id),),
+                    LOGIN_USER_SQL + "b.id = ?",
+                    (number if 0 < number < 2**63 else None,),
                 ).fetchone()
             else:
                 candidate = conn.execute(
-                    """
-                    SELECT * FROM benutzer
-                    WHERE login_name = ? COLLATE NOCASE AND aktiv = 1
-                    """,
+                    LOGIN_USER_SQL + "b.login_name = ? COLLATE NOCASE",
                     (login_name,),
                 ).fetchone()
             if candidate and check_password_hash(
@@ -265,6 +266,7 @@ def checkout_nfc_session():
 
 @auth_bp.post("/abmelden")
 def logout():
+    end_browser_modes()
     session.clear()
     return redirect("/anmelden" if accounts_enabled() else "/")
 
@@ -470,6 +472,7 @@ def _render_user_statistics(user, admin_view=False):
             </div>
             {% if not admin_view %}
             <form method="post" action="/abmelden">
+                <a class="button filter" href="/konto/geraete">{{ t('app_devices') }}</a>
                 <button class="filter" type="submit">{{ t("logout") }}</button>
             </form>
             {% endif %}
@@ -963,7 +966,7 @@ def user_management():
             <h2>{{ t("disable_user_accounts") }}</h2>
             <p style="color:var(--muted);">{{ t("disable_user_accounts_desc") }}</p>
             <form method="post" action="/einstellungen/benutzer/deaktivieren"
-                  onsubmit="return confirm('{{ t("disable_user_accounts_confirm") }}');">
+                  onsubmit="return confirm({{ t('disable_user_accounts_confirm')|tojson|forceescape }});">
                 <button class="minus" type="submit">{{ t("disable") }}</button>
             </form>
         </div>
@@ -1000,30 +1003,27 @@ def enable_accounts():
         flash(_t("invalid_account_data"), "error")
         return redirect("/einstellungen/benutzer")
 
-    conn = get_db()
+    password_hash = generate_password_hash(password)
     try:
-        cursor = conn.execute(
-            """
-            INSERT INTO benutzer (
-                name, login_name, password_hash, rolle
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            active = conn.execute(
+                "SELECT wert FROM einstellungen WHERE schluessel='benutzerkonten_aktiv'"
+            ).fetchone()
+            if active and accounts_enabled(active[0]):
+                return redirect("/einstellungen/benutzer")
+            cursor = conn.execute(
+                """INSERT INTO benutzer (name,login_name,password_hash,rolle)
+                   VALUES (?,?,?,'admin')""",
+                (name, login_name, password_hash),
             )
-            VALUES (?, ?, ?, 'admin')
-            """,
-            (name, login_name, generate_password_hash(password)),
-        )
-        conn.commit()
-        user = conn.execute(
-            "SELECT * FROM benutzer WHERE id = ?",
-            (cursor.lastrowid,),
-        ).fetchone()
-    except Exception:
-        conn.rollback()
-        conn.close()
+            conn.execute("""INSERT INTO einstellungen VALUES ('benutzerkonten_aktiv','1')
+                            ON CONFLICT(schluessel) DO UPDATE SET wert=excluded.wert""")
+            user = conn.execute(LOGIN_USER_SQL + "b.id=?", (cursor.lastrowid,)).fetchone()
+    except sqlite3.IntegrityError:
         flash(_t("account_create_failed"), "error")
         return redirect("/einstellungen/benutzer")
-    conn.close()
 
-    set_setting("benutzerkonten_aktiv", "1")
     login_user(user)
     return redirect("/einstellungen/benutzer")
 
@@ -1141,6 +1141,8 @@ def assign_rfid_to_user(user_id):
 def assign_booking(booking_id):
     try:
         user_id = int(request.form.get("benutzer_id", "0"))
+        if not 0 < user_id < 2**63:
+            user_id = 0
     except ValueError:
         user_id = 0
 
@@ -1198,9 +1200,10 @@ def set_scanner_policy():
 @auth_bp.post("/einstellungen/benutzer/deaktivieren")
 @admin_required
 def disable_accounts():
-    set_setting("benutzerkonten_aktiv", "0")
-    set_setting("scanner_benutzer_erforderlich", "0")
-    set_setting("aktiver_scanner_benutzer", "")
-    set_setting("aktiver_scanner_benutzer_bis", "")
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""UPDATE einstellungen SET wert='0'
+                        WHERE schluessel IN ('benutzerkonten_aktiv','scanner_benutzer_erforderlich')""")
+        invalidate_logins(conn)
     session.clear()
     return redirect("/einstellungen/benutzer")

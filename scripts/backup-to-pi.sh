@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-DATABASE=${SMART_FRIDGE_DATABASE:-/home/docker/smart-drink-fridge/data/getraenke.db}
+CONTAINER=${SMART_FRIDGE_CONTAINER:-smart-drink-fridge-web}
 SSH_KEY=${SMART_FRIDGE_BACKUP_KEY:-/home/robin/.ssh/smart-fridge-backup-to-pi}
 REMOTE=${SMART_FRIDGE_BACKUP_REMOTE:-robin@192.168.178.155}
 REMOTE_DIR=${SMART_FRIDGE_BACKUP_REMOTE_DIR:-/home/robin/smart-drink-fridge-offsite-backups}
@@ -15,8 +15,22 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-test -f "$DATABASE"
-sqlite3 "$DATABASE" ".backup '$TEMP'"
+# Ask the application for a snapshot of the active database. An explicit
+# legacy file override is valid only for a never-switched SQLite installation.
+if [ -n "${SMART_FRIDGE_DATABASE:-}" ]; then
+    test -f "$SMART_FRIDGE_DATABASE"
+    (
+        flock -s 9
+        if [ -s "$SMART_FRIDGE_DATABASE.storage.lock" ] || [ -e "$SMART_FRIDGE_DATABASE.storage/selection" ]; then
+            echo "Remove SMART_FRIDGE_DATABASE to back up the active database via Docker." >&2
+            exit 1
+        fi
+        sqlite3 "$SMART_FRIDGE_DATABASE" ".backup '$TEMP'"
+    ) 9>>"$SMART_FRIDGE_DATABASE.storage.lock"
+else
+    docker exec "$CONTAINER" python3 -m utils.storage.export > "$TEMP"
+fi
+test -s "$TEMP"
 test "$(sqlite3 "$TEMP" 'PRAGMA integrity_check;')" = "ok"
 CHECKSUM=$(sha256sum "$TEMP" | cut -d' ' -f1)
 

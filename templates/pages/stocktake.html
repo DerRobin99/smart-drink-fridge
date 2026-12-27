@@ -1,0 +1,83 @@
+{% include "fragments/page_start.html" %}<a href="/einstellungen">{{ t('settings') }}</a>
+{% macro draft_fields() -%}
+<input type="hidden" name="draft" value="{{ draft.id }}">
+<input type="hidden" name="edit" value="{{ draft.get('edit',0) }}">
+{%- endmacro %}
+{% macro devices() -%}
+<label>{{ t('scanner_name') }}<select name="scanner" {% if draft %}required{% endif %}>
+<option value="">{{ t('manual_count') }}</option>
+{% for s in scanners if not draft or s.standort_id == draft.location_id %}
+<option value="{{ s.scanner_id }}" data-location="{{ s.standort_id }}">{{ s.location }} · {{ s.name }}</option>
+{% endfor %}
+</select></label>
+{%- endmacro %}
+<h1>{{ t('stocktake_title') }}</h1>
+{% if error %}<div class="card" role="alert">{{ t(error) }}</div>{% endif %}
+{% if not draft %}
+<div class="card"><p>{{ t('stocktake_intro') }}</p>
+<form method="post" class="work-row" id="start-count">
+<label>{{ t('stocktake_location') }} <select name="location" required>
+{% for location in locations %}<option value="{{ location.id }}">{{ location.name }}</option>{% endfor %}
+</select></label>
+{% if scanners %}{{ devices() }}{% endif %}
+<button name="action" value="start">{{ t('stocktake_start') }}</button></form></div>
+{% else %}
+<p><strong>{{ draft.location_name }}</strong> · {{ t('stocktake_scope') }}</p>
+{% if draft.status == 'draft' %}
+{% if draft.scanner %}
+<div class="card mode-active" data-watch="/einstellungen/inventur/stand" data-edit="{{ draft.get('edit',0) }}">
+    <strong>{{ t('stocktake_title') }} · {{ draft.scanner }}</strong>
+    <p>{{ t('scan_count_hint') }} <time data-countdown="{{ draft.expires }}"></time></p>
+    {% if draft.last_scan %}<p aria-live="polite">{{ draft.last_scan[0] }} · +{{ draft.last_scan[1] }} → {{ draft.last_scan[2] }}</p>{% endif %}
+    <form method="post" class="work-row">{{ draft_fields() }}
+        {% if draft.undo %}<button class="filter" name="action" value="undo">{{ t('undo_count') }}</button>{% endif %}
+        <button class="filter" name="action" value="release">{{ t('release_scanner') }}</button>
+    </form>
+    <a class="pending" hidden href="/einstellungen/inventur">{{ t('scan_updated') }}</a>
+</div>
+{% elif scanners|selectattr('standort_id','equalto',draft.location_id)|list %}
+<form method="post" class="work-row">{{ draft_fields() }}{{ devices() }}
+<button name="action" value="bind" class="filter">{{ t('bind_scanner') }}</button></form>
+{% endif %}
+{% for entry in draft['items'] if entry.conflict %}
+    <p class="date-badge due_week">{{ entry.name }} · {{ t(entry.conflict) }}</p>
+{% endfor %}
+{% endif %}
+{% if draft.status == 'draft' and step < draft['items']|length %}
+{% set item = draft['items'][step] %}
+<div class="card"><p>{{ step + 1 }} / {{ draft['items']|length }}</p><h2>{{ item.name }}</h2>
+<p>{{ t('stocktake_expected') }}: {{ item.expected }}</p>
+<form method="post">
+{{ draft_fields() }}<input type="hidden" name="product" value="{{ item.id }}">
+<label>{{ t('stocktake_count') }} <input name="count" type="number" min="0" max="1000000" step="1" inputmode="numeric" required {% if not draft.scanner %}autofocus{% endif %} value="{{ item.count if item.count is defined else '' }}"></label>
+<details><summary>{{ t('correction_reason') }}</summary>
+<div class="work-row">
+<label>{{ t('correction_reason') }}<select name="reason">
+{% for reason in reasons %}<option value="{{ reason }}" {% if item.get('reason','missing') == reason %}selected{% endif %}>{{ t(reason) }}</option>{% endfor %}
+</select></label><label>{{ t('note') }}<input name="note" value="{{ item.note|default('') }}" maxlength="250"></label>
+</div></details>
+<button name="action" value="count">{{ t('stocktake_next') }}</button></form>
+{% if step > 0 %}<a href="{{ url_for('stocktake.stocktake', step=step-1) }}">{{ t('stocktake_back') }}</a>{% endif %}
+</div>
+{% else %}
+<h2>{{ t('stocktake_done') if draft.status == 'done' else t('stocktake_review') }}</h2>
+<p>{{ t('stocktake_saved') if draft.status == 'done' else t('stocktake_confirm_help') }}</p>
+<div style="overflow-x:auto"><table><thead><tr><th>{{ t('product') }}</th><th>{{ t('stocktake_expected') }}</th><th>{{ t('stocktake_count') }}</th><th>{{ t('stocktake_result') }}</th></tr></thead><tbody>
+{% for item in draft['items'] %}<tr><td data-label="{{ t('product') }}">{{ item.name }}</td><td data-label="{{ t('stocktake_expected') }}">{{ item.expected }}</td><td data-label="{{ t('stocktake_count') }}">{{ item.count }}</td><td data-label="{{ t('stocktake_result') }}">
+{% if item.count == item.expected %}{{ t('stocktake_matches') }}{% else %}{{ t('stocktake_difference') }}: {{ '%+d'|format(item.count-item.expected) }}{% endif %}
+{% if draft.status == 'draft' %} · <a href="{{ url_for('stocktake.stocktake', step=loop.index0) }}">{{ t('stocktake_edit') }}</a>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if draft.status == 'draft' %}<form method="post">{{ draft_fields() }}<button name="action" value="commit">{{ t('stocktake_confirm') }}</button></form>{% endif %}
+{% endif %}
+<form method="post" style="margin-top:24px">{{ draft_fields() }}<button class="filter" name="action" value="cancel">{{ t('stocktake_new') if draft.status == 'done' else t('stocktake_cancel') }}</button></form>
+{% endif %}
+{% if reports %}
+<h2>{{ t('stocktake_archive') }}</h2>
+<div style="overflow-x:auto"><table><thead><tr><th>{{ t('stocktake_date') }}</th><th>{{ t('stocktake_location') }}</th><th>{{ t('stocktake_person') }}</th><th>{{ t('stocktake_report_actions') }}</th></tr></thead><tbody>
+{% for report in reports %}<tr><td>{{ report.completed_at }}</td><td>{{ report.location_name }}</td><td>{{ report.user_name }}</td><td>
+<a href="{{ url_for('stocktake.download_report', report_id=report.id) }}">{{ t('stocktake_download') }}</a>
+<form method="post" action="{{ url_for('stocktake.delete_report', report_id=report.id) }}" style="display:inline" onsubmit="return confirm({{ t('stocktake_delete_confirm')|tojson|forceescape }})"><button class="filter">{{ t('stocktake_delete') }}</button></form>
+</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<script src="{{ url_for('static',filename='live-scan.js',v=current_version) }}" defer></script>
+</body></html>

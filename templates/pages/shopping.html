@@ -1,0 +1,55 @@
+{% include "fragments/page_start.html" %}
+<div class="page-hero">
+    <div><div class="eyebrow">{{ t('shopping_lists') }}</div>
+        <h1>{{ t('receive_stock') }}</h1><p>{{ t('receipt_hint') }}</p>
+    </div>
+    <a class="button filter" href="/journal?kind=shopping">{{ t('journal') }}</a>
+</div>
+{% for message in get_flashed_messages() %}<p class="success-message" role="status">{{ message }}</p>{% endfor %}
+<form method="post" class="card work-row">
+    <input type="hidden" name="request_id" value="{{ request_id }}-add">
+    <label>{{ t('product') }} <input name="title" list="products" required maxlength="200"></label>
+    <datalist id="products">{% for p in products %}<option value="{{ p.name }}"></option>{% endfor %}</datalist>
+    <label>{{ t('quantity') }} <input type="number" min="1" max="999" name="quantity" required value="1"></label>
+    <button class="filter" name="action" value="add">{{ t('add_to_list') }}</button>
+</form>
+<div class="workflow-links">
+    <a class="button {{ 'filter' if checked else 'filter-aktiv' }}" href="/einstellungen/einkauf">{{ t('shopping_open') }}</a>
+    <a class="button {{ 'filter-aktiv' if checked else 'filter' }}" href="?checked=1">{{ t('shopping_checked') }}</a>
+</div>
+<form class="card" method="post" id="receipt" autocomplete="off">
+    <input type="hidden" name="checked" value="{{ checked|int }}">
+    <input type="hidden" name="request_id" value="{{ request_id }}">
+    <label>{{ t('destination') }} <select name="location_id" required>
+        {% for l in locations %}<option value="{{ l.id }}" {% if l.id == booking_location.location_id %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
+    </select></label>
+    <datalist id="currencies">{% for code, label in currency_choices %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</datalist>
+    {% for item in items %}
+    <section class="work-item">
+        <h2>{{ item.titel }} · {{ item.menge }}</h2>
+        <input type="hidden" name="expected_{{ item.id }}" value="{{ item.menge }}">
+        <div class="work-row">
+            <label>{{ t('product') }} <select name="product_id_{{ item.id }}">
+                <option value="">—</option>
+                {% for p in products %}
+                <option value="{{ p.id }}" {% if matches.get(item.titel.casefold()) == p.id %}selected{% endif %}>{{ product_label(p) }} · {{ p.waehrung }}</option>
+                {% endfor %}
+            </select></label>
+            <label>{{ t('received_qty') }} <input type="number" inputmode="numeric" name="qty_{{ item.id }}"
+                    min="0" max="{{ item.menge }}" placeholder="0"></label>
+            <label>{{ t('unit_price') }} <input name="unit_price_{{ item.id }}" inputmode="decimal" maxlength="20"></label>
+            <label>{{ t('currency') }} <input name="currency_{{ item.id }}" list="currencies" pattern="[A-Za-z]{3}" maxlength="3"></label>
+            <label>{{ t('date_short') }} <input type="date" name="best_before_{{ item.id }}"></label>
+        </div>
+    </section>
+    {% else %}<p>{{ t('no_results') }}</p>{% endfor %}
+    {% if items %}<div class="work-row cart-total">
+        <output></output><button type="submit" class="plus" name="action" value="receive">{{ t('receive_stock') }}</button>
+    </div>{% endif %}
+</form>
+<div class="work-row">
+    {% if page > 1 %}<a href="?checked={{ checked|int }}&amp;page={{ page-1 }}">{{ t('stocktake_back') }}</a>{% endif %}
+    {% if more %}<a href="?checked={{ checked|int }}&amp;page={{ page+1 }}">{{ t('stocktake_next') }}</a>{% endif %}
+</div>
+<script src="{{ url_for('static', filename='batches.js', v=current_version) }}" defer></script>
+</body></html>

@@ -115,14 +115,21 @@ try:
     expect(shopping, 200)
     item_id = shopping.get_json()["items"][0]["id"]
     shopping_path = "/api/mobile/v1/shopping-list"
-    for payload in ({"title": None}, {"title": 1}, {"title": "Water", "quantity": 1.5}):
+    for payload in ({"title": None}, {"title": 1}, *(
+        {"title": "Water", "quantity": value} for value in (1.5, 0, -1, 1000, True)
+    )):
         expect(client.post(shopping_path, headers=headers, json=payload), 400)
+    for item in (str(2**63), "1" * 5000):
+        expect(client.delete(f"{shopping_path}/{item}", headers=headers), 404)
     for payload in ({}, {"completed": "false"}, {"completed": None}):
         expect(client.patch(f"{shopping_path}/{item_id}", headers=headers, json=payload), 400)
     items = client.get(shopping_path, headers=headers).get_json()["items"]
     assert [(item["id"], item["menge"], item["erledigt"]) for item in items] == [(item_id, 3, 0)]
     expect(client.patch(f"/api/mobile/v1/shopping-list/{item_id}", headers=headers, json={"completed": True}), 200)
     expect(client.delete(f"/api/mobile/v1/shopping-list/{item_id}", headers=headers), 200)
+    for invalid in ({"token": None}, {"token": []}, {"token": "token/other"},
+                    {"token": "a" * 64, "enabled": "false"}, {"token": "a" * 64, "updates": 1}):
+        expect(client.post("/api/mobile/v1/push-device", headers=headers, json=invalid), 400)
     expect(client.post("/api/mobile/v1/push-device", headers=headers, json={
         "token": "a" * 64,
         "enabled": True,

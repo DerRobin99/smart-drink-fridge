@@ -22,6 +22,20 @@ for _ in range(scanner.FRAMES_BIS_FREIGABE):
     scanner.process_frame("frame", None, locked, unseen)
 assert not locked and not unseen
 
+# If writing the diagnostic timestamp fails after a booking, a barcode that
+# remains in front of the camera must still be locked.
+visible.append(SimpleNamespace(data=b"76543210"))
+scanner.book_barcode = Mock(return_value=True)
+previous_status = scanner.write_status
+scanner.write_status = Mock(side_effect=OSError("read-only"))
+try:
+    scanner.process_frame("frame", None, locked, unseen)
+except OSError:
+    pass
+scanner.write_status = previous_status
+scanner.process_frame("frame", None, locked, unseen)
+scanner.book_barcode.assert_called_once()
+
 camera = Mock()
 camera.isOpened.return_value = True
 scanner.cv2.VideoCapture = Mock(return_value=camera)
@@ -43,12 +57,14 @@ closed.release.assert_called_once()
 loop_camera = Mock()
 loop_camera.read.side_effect = [(False, None), (True, "loop-frame"), KeyboardInterrupt()]
 scanner.create_camera = Mock(return_value=loop_camera)
-scanner.Buzzer = Mock(return_value="buzzer")
+buzzer = Mock()
+scanner.Buzzer = Mock(return_value=buzzer)
 scanner.init_db = Mock()
 scanner.process_frame = Mock()
 scanner.run()
 scanner.init_db.assert_called_once()
-scanner.process_frame.assert_called_once_with("loop-frame", "buzzer", set(), {})
+scanner.process_frame.assert_called_once_with("loop-frame", buzzer, set(), {})
+buzzer.close.assert_called_once()
 loop_camera.release.assert_called_once()
 
 # Sound patterns always release the PWM output.
@@ -67,7 +83,12 @@ class Frame:
 full_camera = Mock()
 full_camera.read.side_effect = [(True, Frame()), (True, Frame()), KeyboardInterrupt()]
 scanner.create_camera = Mock(return_value=full_camera)
-scanner.Buzzer = Mock(return_value="buzzer")
+outputs = []
+def make_buzzer(pin):
+    assert pin == 17
+    outputs.append(Mock())
+    return outputs[-1]
+scanner.Buzzer = make_buzzer
 scanner.init_db = Mock()
 scanner.publish_local_scanner = Mock()
 scanner.write_status = Mock(return_value={"running": True})
@@ -75,14 +96,20 @@ scanner.process_frame = Mock(side_effect=[RuntimeError("decode"), None])
 scanner.cv2.imwrite = Mock()
 scanner.frame_path = Mock(return_value="/tmp/frame.jpg")
 scanner.consume_command = Mock(return_value={"type": "sound", "pattern": "success", "volume": 25})
-scanner.server_url = lambda: "https://fridge.example.net"
-scanner.publish_diagnostics = Mock(side_effect=RuntimeError("offline"))
-scanner.poll_command = Mock()
-scanner.play_test_sound = Mock()
+scanner.remote_enabled = lambda: True
+scanner.EdgeSync = Mock()
+def check_pin_free(*_args):
+    outputs[-1].close.assert_called_once()
+    if len(outputs) == 1:
+        raise scanner.GPIOZeroError("PWM unavailable")
+scanner.play_test_sound = Mock(side_effect=check_pin_free)
 scanner.time.monotonic = Mock(side_effect=[0.0, 2.1, 2.2, 4.3])
 scanner.run()
 assert scanner.cv2.imwrite.called
 assert scanner.play_test_sound.called
+assert len(outputs) == 3 and all(device.close.called for device in outputs)
+scanner.init_db.assert_not_called()
+scanner.publish_local_scanner.assert_not_called()
 full_camera.release.assert_called_once()
 
 print("All scanner camera tests passed.")

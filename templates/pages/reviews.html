@@ -1,0 +1,57 @@
+{% include "fragments/page_start.html" %}
+<a href="/einstellungen">← {{ t('settings') }}</a>
+<div class="page-hero"><div><h1>{{ t('scan_reviews') }}</h1><p>{{ t('review_hint') }}</p></div>
+<a class="button filter" href="{{ url_for('reviews.reviews',closed=0 if closed else 1) }}">{{ t('scan_reviews' if closed else 'resolved_scans') }}</a></div>
+{% for r in cases %}
+<article class="card review-case">
+    <div class="work-between">
+        <h2>#{{ r.id }} · {{ r.product or t('feedback_unknown_barcode') }}</h2>
+        {% set reason = 'case_' + r.reason %}
+        <span class="date-badge {{ 'later' if closed else 'due_week' }}">{{ t(reason) if t(reason) != reason else t('case_event_needs_review') }}</span>
+    </div>
+    <p>{{ r.ean }} · {{ r.scanner_id }} · {{ r.location or '—' }} · {{ local_time(r.scanned_at or r.received_at) }}
+    {% if not r.scanned_at %} ({{ t('received') }}){% endif %}
+    {% if r.detail %} · {{ t(r.detail) }}{% endif %}</p>
+    <details class="product-meta"><summary>ID · {{ r.event_id }}</summary>
+        <p>{{ t('received') }} · {{ local_time(r.received_at) }}</p>
+    </details>
+    {% if closed %}
+    <strong>{{ t('review_' + r.outcome) }}</strong> · {{ local_time(r.resolved_at) }} · {{ r.resolved_by or '—' }}
+    {% if r.booking_id %}
+    <p><a href="/journal?booking={{ r.booking_id }}">{{ t('booking_history') }} #{{ r.booking_id }}</a>
+        · {{ r.destination }} · {{ '%+d'|format(r.confirmed) }}{% if r.person %} · {{ r.person }}{% endif %}</p>
+    {% endif %}
+    {% else %}
+    {% if not r.product %}
+    <a class="button filter" href="{{ url_for('barcodes.barcode_seite', ean=r.ean) }}">{{ t('barcode_add').lstrip('🔎 ') }}</a>
+    {% elif not r.detail and r.reason != 'mode_changed' %}
+    <details>
+        <summary>{{ t('review_book') }}</summary>
+        <form class="work-row" method="post" action="{{ url_for('reviews.resolve',case_id=r.id) }}">
+            <input type="hidden" name="product_id" value="{{ r.produkt_id }}">
+            <label>{{ t('location') }}<select name="location_id" required>
+                <option value="">—</option>
+                {% for l in locations %}<option value="{{ l.id }}" {% if l.id == r.location_id %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
+            </select></label>
+            {% if accounts_enabled %}
+            <label>{{ t('user') }}<select name="user_id" required><option value="">—</option>
+                {% for u in users %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}
+            </select></label>{% endif %}
+            <label>{{ t('change') }}<select name="direction" required>
+                <option value="">—</option><option value="entnehmen">{{ t('remove') }}</option><option value="einlagern">{{ t('add_stock') }}</option>
+            </select></label>
+            <label>{{ t('quantity') }}<input type="number" min="1" max="1000000" required name="quantity" value="{{ r.menge if r.reason == 'unknown_barcode' else '' }}"></label>
+            <label>{{ t('date_incoming') }}<input type="date" name="best_before"></label>
+            <button type="submit" name="action" value="book">{{ t('review_book') }}</button>
+        </form>
+    </details>
+    {% endif %}
+    <form class="work-row" method="post" action="{{ url_for('reviews.resolve',case_id=r.id) }}">
+        <button class="filter" name="action" value="included">{{ t('review_included') }}</button>
+        <button class="minus" name="action" value="discard">{{ t('review_discard') }}</button>
+    </form>
+    {% endif %}
+</article>
+{% else %}<p class="card">{{ t('no_results') }}</p>{% endfor %}
+{% if more %}<a class="button filter" href="{{ url_for('reviews.reviews',closed=1 if closed else 0,before=cases[-1].id) }}">{{ t('stocktake_next') }} →</a>{% endif %}
+</body></html>

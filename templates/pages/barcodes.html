@@ -1,14 +1,14 @@
 {% include "fragments/page_start.html" %}
 <a class="zurueck" href="/dashboard">{{ t('back_to_fridge') }}</a>
 
-<h1>{{ t('barcode_add') }}</h1>
+<h1>{{ t('barcode_add').lstrip('🔎 ') }}</h1>
 
 <div class="card">
     <h2>{{ t('product_lookup') }}</h2>
 
     <div>
         <input
-            id="lookup-ean"
+            id="lookup-ean" value="{{ prefill }}"
             placeholder="{{ t('ean_upc') }}"
             autocomplete="off"
         >
@@ -31,7 +31,7 @@
 
         <input
             type="hidden"
-            id="barcode-ean"
+            id="barcode-ean" value="{{ prefill }}"
             name="ean"
             required
         >
@@ -60,6 +60,8 @@
         </label>
 
         <div id="new-product-fields" style="margin-top: 15px;">
+            <input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">
+            <p>{{ t('destination') }} · {{ booking_location.location_name }}</p>
 
             <input
                 id="produkt-name"
@@ -95,6 +97,9 @@
                 </div>
 
                 <div style="display:flex; flex-direction:column; gap:6px;">
+                    {% include "fragments/date_input.html" %}
+                </div>
+                <div>
                     <label for="mindestbestand">
                         {{ t("minimum_stock") }}
                     </label>
@@ -152,7 +157,7 @@
             >
                 {% for p in produkte %}
                     <option value="{{ p.id }}">
-                        {{ p.name }} ({{ p.bestand }})
+                        {{ product_label(p) }} ({{ p.bestand }})
                     </option>
                 {% endfor %}
             </select>

@@ -43,7 +43,13 @@ jobs:
       - name: Run application tests
         run: |
           mkdir -p coverage
+          certificates="$RUNNER_TEMP/sdf-test-tls"
+          trap 'docker rm --force --volumes sdf-ci-ma sdf-ci-pg || true; rm -rf "$certificates"' EXIT
+          bash tests/storage-servers.sh "$certificates"
           docker run --rm \
+            --network container:sdf-ci-pg \
+            --env SDF_TEST_SERVERS=1 --env DATABASE_CA_FILE=/test-ca.crt \
+            --volume "$certificates/ca.crt:/test-ca.crt:ro" \
             --volume "$PWD/tests:/tests:ro" \
             --volume "$PWD/coverage:/coverage" \
             --workdir /app \
@@ -99,6 +105,10 @@ jobs:
                 --omit="/app/tests/*" /tests/stocktake_test.py && \
               python3 -m coverage run --append --source=/app \
                 --omit="/app/tests/*" /tests/usage_reporting_test.py && \
+              python3 -m coverage run --append --source=/app \
+                --omit="/app/tests/*" /tests/workflows_test.py && \
+              python3 -m coverage run --append --source=/app \
+                --omit="/app/tests/*" /tests/storage_test.py && \
               python3 -m coverage xml -o /coverage/coverage.xml && \
               python3 -m coverage report --fail-under=90'
 

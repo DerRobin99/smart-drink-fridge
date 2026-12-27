@@ -1,0 +1,16 @@
+{% if not accounts_enabled or (current_user and current_user.rolle == 'admin') %}
+{% if not config.PUBLIC_DEMO %}
+<a class="button filter" href="/einstellungen/einkauf">{{ t('receive_stock') }}</a>
+{% if locations is not defined or locations|length > 1 %}
+<a class="button filter" href="/einstellungen/nachfuellen">{{ t('refill') }}</a>
+{% endif %}
+{% endif %}
+<a class="button filter" href="/einstellungen/inventur">{{ t('stocktake_title') }}</a>
+{% if not config.PUBLIC_DEMO %}
+<a class="button filter" href="/einstellungen/scans">{{ t('scan_reviews') }}
+    {% if open_scans %}<span class="date-badge due_week">{{ open_scans }}</span>{% endif %}
+</a>
+<a class="button filter" href="/journal">{{ t('journal') }}</a>
+<a class="button filter" href="/journal?view=losses">{{ t('losses') }}</a>
+{% endif %}
+{% endif %}

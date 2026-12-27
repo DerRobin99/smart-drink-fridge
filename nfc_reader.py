@@ -8,7 +8,7 @@ from smartcard.System import readers
 from smartcard.pcsc.PCSCExceptions import EstablishContextException
 
 from database import init_db
-from scanner_client import remote_activate_uid, server_url
+from scanner_client import remote_activate_uid, remote_enabled
 from utils.auth import (
     accounts_enabled,
     capture_rfid_enrollment,
@@ -35,7 +35,7 @@ def cleanup_pcscd_runtime_files(paths=PCSCD_RUNTIME_FILES):
 
 
 def activate_uid(uid):
-    if server_url():
+    if remote_enabled():
         try:
             result = remote_activate_uid(uid)
             status = result.get("status")
@@ -84,7 +84,8 @@ def activate_uid(uid):
         print(f"Unbekannte NFC-Karte: {uid}", flush=True)
         return
 
-    set_scanner_user(user["id"], duration_seconds=120, source="nfc")
+    if not set_scanner_user(user["id"], duration_seconds=120, source="nfc"):
+        return
     print(
         f"NFC-Benutzer aktiviert: {user['name']} "
         "(nächster Getränkescan innerhalb von 120 Sekunden)",
@@ -120,7 +121,7 @@ def read_uid(reader):
 
 
 def run():
-    if not server_url():
+    if not remote_enabled():
         init_db()
     cleanup_pcscd_runtime_files()
     pcscd = subprocess.Popen(

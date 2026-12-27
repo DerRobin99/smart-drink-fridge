@@ -13,8 +13,9 @@ services:
       SCANNER_DATA_DIR: /data
       SECRET_KEY: ${SECRET_KEY}
       SCANNER_SERVER_URL: ${SCANNER_SERVER_URL}
+      SCANNER_REMOTE_ONLY: "true"
       SCANNER_ID: ${SCANNER_ID}
-      SCANNER_NAME: ${SCANNER_NAME}
+      SCANNER_NAME: ${SCANNER_NAME:-}
       SCANNER_AUTO_DISCOVERY: ${SCANNER_AUTO_DISCOVERY:-false}
       SCANNER_TOKEN: ${SCANNER_TOKEN:-}
       SCANNER_MODE: ${SCANNER_MODE:-camera}
@@ -36,7 +37,9 @@ services:
       TZ: ${TIMEZONE:-Europe/Berlin}
       SCANNER_DATA_DIR: /data
       SCANNER_SERVER_URL: ${SCANNER_SERVER_URL}
+      SCANNER_REMOTE_ONLY: "true"
       SCANNER_ID: ${SCANNER_ID}
+      SCANNER_NAME: ${SCANNER_NAME:-}
       SCANNER_TOKEN: ${SCANNER_TOKEN:-}
     volumes:
       - edge-data:/data
@@ -53,7 +56,9 @@ services:
       TZ: ${TIMEZONE:-Europe/Berlin}
       SCANNER_DATA_DIR: /data
       SCANNER_SERVER_URL: ${SCANNER_SERVER_URL}
+      SCANNER_REMOTE_ONLY: "true"
       SCANNER_ID: ${SCANNER_ID}
+      SCANNER_NAME: ${SCANNER_NAME:-}
       SCANNER_TOKEN: ${SCANNER_TOKEN:-}
       NEXTION_PORT: ${NEXTION_PORT:-/dev/serial0}
       NEXTION_BAUD: ${NEXTION_BAUD:-9600}

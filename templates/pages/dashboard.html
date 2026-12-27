@@ -6,7 +6,7 @@
         <p>{{ t("dashboard_subtitle") }}</p>
     </div>
     <a class="button primary-action" href="/barcode">
-        ＋ {{ t("barcode_add") }}
+        + {{ t("barcode_add").lstrip('🔎 ') }}
     </a>
 </div>
 
@@ -14,6 +14,21 @@
 <p class="card" role="alert">{{ message }}</p>
 {% endfor %}
 
+{% include 'fragments/location_picker.html' %}
+<div class="date-strip">
+    <a href="/mhd">{{ t('best_before') }} →</a>
+    {% if due.past %}<a href="/mhd?period=past_date" class="date-badge past_date">{{ due.past }} × {{ t('past_date') }}</a>{% endif %}
+    {% if due.soon %}<a href="/mhd?period=due_week" class="date-badge due_week">{{ due.soon }} × {{ t('due_week') }}</a>{% endif %}
+    {% if due.month %}<a href="/mhd?period=due_month" class="date-badge due_month">{{ due.month }} × {{ t('due_month') }}</a>{% endif %}
+</div>
+{% if not accounts_enabled or (current_user and current_user.rolle == 'admin') %}
+<details class="dashboard-tools">
+    <summary>{{ t('stocktake_report_actions') }}
+        {% if open_scans %}<a href="/einstellungen/scans" class="date-badge due_week">{{ t('scan_reviews') }} · {{ open_scans }}</a>{% endif %}
+    </summary>
+    <div class="workflow-links">{% include 'fragments/workflows.html' %}</div>
+</details>
+{% endif %}
 <div class="stats">
     <details class="stat">
         <summary>{{ t("phone_start") }}</summary>
@@ -72,11 +87,16 @@
                 {% if booking_location %}
                 <div class="product-actions">
                     <span class="product-meta">{{ booking_location.location_name }}: {{ p.booking_stock }}</span>
+                    {% if p.next_date %}<a class="product-meta" href="/mhd?product_id={{ p.id }}&amp;location_id={{ booking_location.location_id }}">{{ t('date_short') }} {{ format_day(p.next_date) }}</a>{% endif %}
                     <form method="post" action="/bestand/{{ p.id }}/minus">
+                        <input type="hidden" name="request_id" value="{{ request_id }}-{{ p.id }}-minus">
+                        <input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">
                         <input type="hidden" name="next" value="/">
                         <button class="minus" type="submit" aria-label="{{ t('remove_one') }}" {% if p.booking_stock <= 0 %}disabled{% endif %}>−</button>
                     </form>
                     <form method="post" action="/bestand/{{ p.id }}/plus">
+                        <input type="hidden" name="request_id" value="{{ request_id }}-{{ p.id }}-plus">
+                        <input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">
                         <input type="hidden" name="next" value="/">
                         <button class="plus" type="submit" aria-label="{{ t('add_one') }}">＋</button>
                     </form>

@@ -13,6 +13,15 @@
     {% if produkt.marke %}{{ produkt.marke }} · {% endif %}{{ produkt.name }}{% if produkt.verpackungsinfo %} · {{ produkt.verpackungsinfo }}{% endif %}
 </h1>
 
+{% include 'fragments/location_picker.html' %}
+<div class="card">
+    <div class="work-between"><h2>{{ t('best_before') }}</h2>
+    <a href="/mhd?product_id={{ produkt.id }}">{{ t('manage_lot') }} →</a></div>
+    {% for lot in lots %}
+    <div class="work-between"><span>{{ lot.location_name }} · {{ lot.quantity }} {{ t('drinks') }}</span>
+    <strong class="date-badge {{ lot.status }}">{{ format_day(lot.best_before) or t('undated') }}{% if lot.status in ('past_date','due_week') %} · {{ t(lot.status) }}{% endif %}</strong></div>
+    {% else %}{{ t('no_results') }}{% endfor %}
+</div>
 <div class="stats">
 
     <div class="stat">
@@ -56,6 +65,9 @@
         method="post"
         action="/produkt/{{ produkt.id }}/bearbeiten"
     >
+        {% for field in ('name', 'marke', 'verpackungsinfo', 'mindestbestand', 'sollbestand') %}
+        <input type="hidden" name="expected_{{ field }}" value="{{ produkt[field] }}">
+        {% endfor %}
         <div style="
             display:grid;
             grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
@@ -89,21 +101,21 @@
             </label>
 
             <label style="display:flex;flex-direction:column;gap:6px;">
-                <span>{{ t("minimum_stock") }}</span>
+                <span>{{ t("minimum_stock") }}{% if locations|length > 1 %} ({{ t("total") }}){% endif %}</span>
                 <input
                     name="mindestbestand"
                     type="number"
-                    min="0"
+                    min="0" max="1000000" required
                     value="{{ produkt.mindestbestand or 0 }}"
                 >
             </label>
 
             <label style="display:flex;flex-direction:column;gap:6px;">
-                <span>{{ t("target_stock") }}</span>
+                <span>{{ t("target_stock") }}{% if locations|length > 1 %} ({{ t("total") }}){% endif %}</span>
                 <input
                     name="sollbestand"
                     type="number"
-                    min="0"
+                    min="0" max="1000000" required
                     value="{{ produkt.sollbestand or 0 }}"
                 >
             </label>
@@ -118,21 +130,27 @@
 
 <div class="card">
     <h2>{{ t("change_stock") }}</h2>
+    <p>{{ booking_location.location_name }} · {{ local_stock }} {{ t('in_stock') }}</p>
     {% if correction_locations and (not accounts_enabled or (current_user and current_user.rolle == "admin")) %}
     <details>
         <summary>{{ t("stock_correction") }}</summary>
         <p>{{ t("stock_correction_hint") }}</p>
         <form method="post" action="/bestand/{{ produkt.id }}/korrigieren">
+            <input type="hidden" name="request_id" value="{{ request_id }}-count">
+            {% for location in correction_locations %}
+            <input type="hidden" name="expected_{{ location.id }}" value="{{ location.stock }}">
+            {% endfor %}
             <label>{{ t("location") }}
                 <select name="location_id" required>
                     {% for location in correction_locations %}
-                    <option value="{{ location.id }}">{{ location.name }} ({{ location.stock }} {{ t("in_stock") }})</option>
+                    <option value="{{ location.id }}" {% if location.id == booking_location.location_id %}selected{% endif %}>{{ location.name }} ({{ location.stock }} {{ t("in_stock") }})</option>
                     {% endfor %}
                 </select>
             </label>
             <label>{{ t("counted_stock") }}
                 <input name="count" type="number" inputmode="numeric" min="0" max="1000000" required>
             </label>
+            {% include 'fragments/reason.html' %}
             <button type="submit">{{ t("save_changes") }}</button>
         </form>
     </details>
@@ -144,8 +162,10 @@
             method="post"
             action="/bestand/{{ produkt.id }}/minus"
         >
+            <input type="hidden" name="request_id" value="{{ request_id }}-minus">
+            {% if booking_location %}<input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">{% endif %}
             <input type="hidden" name="next" value="/produkt/{{ produkt.id }}">
-            <button class="minus" type="submit">
+            <button class="minus" type="submit" {% if local_stock <= 0 %}disabled{% endif %}>
                 −1 {{ t("remove") }}
             </button>
         </form>
@@ -154,6 +174,8 @@
             method="post"
             action="/bestand/{{ produkt.id }}/plus"
         >
+            <input type="hidden" name="request_id" value="{{ request_id }}-plus">
+            {% if booking_location %}<input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">{% endif %}
             <input type="hidden" name="next" value="/produkt/{{ produkt.id }}">
             <button class="plus" type="submit">
                 +1 {{ t("add_stock") }}
@@ -168,8 +190,10 @@
 
     <form
         method="post"
-        action="/bestand/{{ produkt.id }}/einlagern"
+        class="work-row" action="/bestand/{{ produkt.id }}/einlagern"
     >
+        <input type="hidden" name="request_id" value="{{ request_id }}-einlagern">
+            {% if booking_location %}<input type="hidden" name="booking_location" value="{{ booking_location.location_id }}">{% endif %}
         <input
             type="number"
             name="menge"
@@ -185,6 +209,7 @@
             placeholder="{{ t('purchase_price_per_unit') }}"
         >
 
+        {% include "fragments/date_input.html" %}
         <select
             name="waehrung"
             aria-label="{{ t('currency') }}"
@@ -217,18 +242,17 @@
     <form
         method="post"
         action="/produkt/{{ produkt.id }}/zusammenfuehren"
+        onsubmit="return confirm({{ t('merge_confirm')|tojson|forceescape }})"
     >
         <select
             name="ziel_id"
             required
         >
+            <option value="" selected disabled>— {{ t("product") }} —</option>
             {% for p in alle_produkte %}
                 {% if p.id != produkt.id %}
                 <option value="{{ p.id }}">
-                    {% if p.marke %}
-                        {{ p.marke }} –
-                    {% endif %}
-                    {{ p.name }}
+                    {{ product_label(p) }}
                 </option>
                 {% endif %}
             {% endfor %}
@@ -237,7 +261,6 @@
         <button
             class="minus"
             type="submit"
-            onclick="return confirm('{{ t("merge_confirm") }}')"
         >
             {{ t("merge_button") }}
         </button>
@@ -271,10 +294,7 @@
                         value="{{ p.id }}"
                         {% if p.id == barcode.produkt_id %}selected{% endif %}
                     >
-                        {% if p.marke %}
-                            {{ p.marke }} –
-                        {% endif %}
-                        {{ p.name }}
+                        {{ product_label(p) }}
                     </option>
                     {% endfor %}
                 </select>
@@ -285,7 +305,7 @@
                     form="barcode-{{ loop.index }}"
                     name="menge"
                     type="number"
-                    min="1"
+                    min="1" max="1000000"
                     value="{{ barcode.menge }}"
                     required
                     style="width: 80px;"
@@ -317,9 +337,13 @@
                 <form
                     id="barcode-{{ loop.index }}"
                     method="post"
-                    action="/barcode/{{ barcode.ean }}/bearbeiten"
+                    action="/barcode/bearbeiten"
                     style="margin:0 0 8px 0;"
                 >
+                    <input type="hidden" name="ean" value="{{ barcode.ean }}">
+                    {% for field in ('produkt_id', 'menge', 'aktion') %}
+                    <input type="hidden" name="expected_{{ field }}" value="{{ barcode[field] }}">
+                    {% endfor %}
                     <button type="submit">
                         {{ t("save") }}
                     </button>
@@ -327,10 +351,14 @@
 
                 <form
                     method="post"
-                    action="/produkt/{{ produkt.id }}/barcode/{{ barcode.ean }}/loeschen"
+                    action="/produkt/{{ produkt.id }}/barcode/loeschen"
                     style="margin:0;"
-                    onsubmit="return confirm('{{ t("delete_barcode_confirm") }}');"
+                    onsubmit="return confirm({{ t('delete_barcode_confirm')|tojson|forceescape }});"
                 >
+                    <input type="hidden" name="ean" value="{{ barcode.ean }}">
+                    {% for field in ('produkt_id', 'menge', 'aktion') %}
+                    <input type="hidden" name="expected_{{ field }}" value="{{ barcode[field] }}">
+                    {% endfor %}
                     <button
                         type="submit"
                         class="minus"
@@ -370,11 +398,11 @@
     <form
         method="post"
         action="/produkt/{{ produkt.id }}/loeschen"
+        onsubmit="return confirm({{ t('delete_product_confirm')|tojson|forceescape }})"
     >
         <button
             class="minus"
             type="submit"
-            onclick="return confirm('{{ t("delete_product_confirm") }}')"
         >
             {{ t("delete_product_button") }}
         </button>

@@ -1,0 +1,7 @@
+<label>{{ t('correction_reason') }}
+<select name="reason">
+    {% for reason in reasons %}
+    <option value="{{ reason }}" {% if reason == 'missing' %}selected{% endif %}>{{ t(reason) }}</option>
+    {% endfor %}
+</select></label>
+<label>{{ t('note') }} <input name="note" maxlength="250"></label>

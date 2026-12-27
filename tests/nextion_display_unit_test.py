@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, "/app")
 test_database = tempfile.TemporaryDirectory()
+os.environ["SCANNER_DATA_DIR"] = test_database.name
 os.environ.setdefault("DATABASE_PATH", os.path.join(test_database.name, "nextion.db"))
 os.environ.setdefault("SECRET_KEY", "ci-nextion-test-secret")
 
@@ -16,7 +17,7 @@ from werkzeug.security import generate_password_hash
 import database
 import nextion_display
 
-nextion_display.server_url = lambda: ""
+nextion_display.remote_enabled = lambda: ""
 
 
 assert nextion_display.safe_text('Míchèle "Cola"') == "Michele 'Cola'"
@@ -61,20 +62,20 @@ assert real_state["user_required"]
 selected = []
 nextion_display.set_scanner_user = lambda selected_id, duration_seconds, source: selected.append(
     (selected_id, duration_seconds, source)
-)
+) or True
 assert not nextion_display.authenticate_user_pin(user_id, "bad")
 assert nextion_display.authenticate_user_pin(user_id, "1234")
 assert selected == [(user_id, nextion_display.USER_SECONDS, "display")]
 assert not nextion_display.authenticate_user_pin(999999, "1234")
 
-nextion_display.server_url = lambda: "http://server"
+nextion_display.remote_enabled = lambda: "http://server"
 nextion_display.remote_display_state = lambda: {"remote": True}
 nextion_display.remote_display_login = lambda selected_user, pin, duration: (
     selected_user == user_id and pin == "1234" and duration == nextion_display.USER_SECONDS
 )
 assert nextion_display.display_state() == {"remote": True}
 assert nextion_display.authenticate_user_pin(user_id, "1234")
-nextion_display.server_url = lambda: ""
+nextion_display.remote_enabled = lambda: ""
 
 # Exercise serial detection, drawing, initialization, and touch packet parsing
 # without opening real UART hardware.
@@ -184,6 +185,41 @@ assert "Robin" in texts
 assert "Cola" in texts
 assert "-1   Bestand: 4" in texts
 
+# Show the latest attempt locally even when the API cannot be reached.
+import scanner_diagnostics
+from unittest.mock import patch
+for details, text in (
+    ({"error": "unknown_barcode"}, "Barcode unbekannt"),
+    ({"error": "insufficient_stock"}, "Bestand reicht nicht"),
+    ({"error": "user_required"}, "Anmeldung nötig"),
+    ({"queued": True}, "Offline gespeichert"),
+    ({"ok": True, "mode":"stocktake", "count":13}, "Gezählt 13"),
+    ({"ok": True, "mode":"cart", "count":3}, "Im Warenkorb 3"),
+    ({"ok": True}, "Gebucht"),
+):
+    display.commands.clear()
+    scanner_diagnostics.scan_feedback(details)
+    with patch.object(nextion_display, "display_state", side_effect=AssertionError("waited on server")):
+        status.render()
+        before = len(display.commands)
+        status.render()
+        assert len(display.commands) == before
+    texts = [item[1][4] for item in display.commands if isinstance(item, tuple) and item[0] == "text"]
+    assert text in texts and "Cola" not in texts, texts
+
+display.commands.clear()
+with patch.object(scanner_diagnostics.time,"time",return_value=time.time()+5):
+    status.render()
+    texts = [item[1][4] for item in display.commands if isinstance(item, tuple) and item[0] == "text"]
+    assert "Cola" in texts
+os.unlink(os.path.join(test_database.name, "scan-feedback.json"))
+state["scan_mode"] = "stocktake"
+status.status_page = "inventory"
+status.render(force=True)
+assert status.status_page == "main"
+assert any(item[1][4] == "Bereit zum Scannen" for item in display.commands
+           if isinstance(item,tuple) and item[0]=="text")
+state.pop("scan_mode")
 state["show_inventory"] = True
 status.status_page = "inventory"
 status.render(force=True)
@@ -281,14 +317,14 @@ except KeyboardInterrupt:
     pass
 assert running_display.closed
 
-original_server_url = nextion_display.server_url
+original_remote_enabled = nextion_display.remote_enabled
 original_init_db = nextion_display.init_db
 original_nextion = nextion_display.Nextion
 original_status_display = nextion_display.StatusDisplay
 original_sleep = nextion_display.time.sleep
 attempts = []
 try:
-    nextion_display.server_url = lambda: ""
+    nextion_display.remote_enabled = lambda: ""
     nextion_display.init_db = lambda: attempts.append("db")
     nextion_display.Nextion = lambda: object()
     class RetryDisplay:
@@ -307,7 +343,7 @@ try:
         pass
     assert attempts == ["db", "retried"]
 finally:
-    nextion_display.server_url = original_server_url
+    nextion_display.remote_enabled = original_remote_enabled
     nextion_display.init_db = original_init_db
     nextion_display.Nextion = original_nextion
     nextion_display.StatusDisplay = original_status_display

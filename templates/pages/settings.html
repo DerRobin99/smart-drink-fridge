@@ -4,12 +4,15 @@
 </a>
 
 <h1>⚙️ {{ t("settings") }}</h1>
-<p><a class="button filter" href="/einstellungen/inventur">{{ t("stocktake_title") }}</a></p>
+<div class="workflow-links">
+    <a class="button filter" href="/mhd">{{ t('best_before') }}</a>
+    {% include 'fragments/workflows.html' %}
+</div>
 <p><a href="/einstellungen/nutzung">{{ t("usage_title") }}</a></p>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
     {% for category, message in messages %}
-        <div class="success-message">{{ message }}</div>
+        <div class="{{ 'error-message' if category == 'error' else 'success-message' }}">{{ message }}</div>
     {% endfor %}
 {% endwith %}
 
@@ -62,7 +65,7 @@
         </form>
         {% if update_info.update_available and docker_update_available %}
         <form method="post" action="/einstellungen/update-installieren"
-              onsubmit="return confirm('{{ t("install_update_confirm") }}');">
+              onsubmit="return confirm({{ t('install_update_confirm')|tojson|forceescape }});">
             <button
                 type="submit"
                 class="button plus"
@@ -98,6 +101,20 @@
     <a class="button filter" href="/einstellungen/benachrichtigungen">
         {{ t("configure_pushover") }} →
     </a>
+</div>
+
+<div class="card" id="database">
+    <div class="work-between">
+        <h2>{{ t("db_title") }}</h2>
+        <span class="db-current">{{ database_label }}</span>
+    </div>
+    {% if current_user and current_user.rolle == 'admin' %}
+        <p>{{ t('db_intro') }}</p>
+        <a class="button filter" href="{{ url_for('storage.settings') }}">{{ t('db_switch') }} →</a>
+    {% else %}
+        <p>{{ t('db_admin') }}</p>
+        <a href="/einstellungen/benutzer">{{ t('manage_user_accounts') }} →</a>
+    {% endif %}
 </div>
 
 <div class="card">
@@ -180,7 +197,7 @@
 <div class="card">
     <h2>{{ t("home_assistant") }}</h2>
 
-    <form method="post">
+    <form method="post" id="general-settings">
     <div style="
         margin-bottom:24px;
         padding:20px;
@@ -301,6 +318,7 @@
         <div style="margin-top:24px; display:grid; gap:16px;">
             <div>
                 <label for="ha_url"><strong>{{ t("home_assistant_url") }}</strong></label>
+                <input type="hidden" name="expected_ha_url" value="{{ ha_url }}">
                 <input
                     type="text"
                     id="ha_url"
@@ -317,10 +335,13 @@
                     type="password"
                     id="ha_token"
                     name="ha_token"
-                    value="{{ ha_token }}"
-                    placeholder="{{ t('home_assistant_token_placeholder') }}"
+                    autocomplete="new-password"
+                    placeholder="{{ t('leave_blank_to_keep' if ha_token_stored else 'home_assistant_token_placeholder') }}"
                     style="width:100%; margin-top:8px;"
                 >
+                {% if ha_token_stored %}
+                <label><input type="checkbox" name="clear_ha_token" value="1"> {{ t('delete') }} · {{ t('home_assistant_token') }}</label>
+                {% endif %}
             </div>
         </div>
 
@@ -450,17 +471,13 @@
             </div>
         </div>
 
-        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:16px;">
-            <button
-                type="submit"
-                class="button filter"
-                formaction="/settings/backup/create"
-                formmethod="post"
-            >
+    </form>
+
+        <form method="post" action="/settings/backup/create" style="margin-top:16px;">
+            <button type="submit" class="button filter">
                 📦 {{ t("create_backup_now") }}
             </button>
-        </div>
-
+        </form>
 
         {% if backups %}
         <div id="backup-list" style="margin-top:24px;">
@@ -472,6 +489,8 @@
                     <th>{{ t("size") }}</th>
                     <th>{{ t("created") }}</th>
                     <th>{{ t("download") }}</th>
+                    <th>{{ t("restore") }}</th>
+                    <th>{{ t("delete") }}</th>
                 </tr>
 
                 {% for backup in backups %}
@@ -485,34 +504,20 @@
                         </a>
                     </td>
                     <td class="mobile-actions" data-label="{{ t('restore') }}">
-                        <button
-                            type="submit"
-                            class="button warning"
-                            formaction="/settings/backup/restore/{{ backup.filename }}"
-                            formmethod="post"
-                            onclick="return confirm('{{ t("restore_backup_confirm") }}');">
-                            ♻️ {{ t("restore") }}
-                        </button>
+                        <form method="post" action="/settings/backup/restore/{{ backup.filename }}"
+                              onsubmit="return confirm({{ t('restore_backup_confirm')|tojson|forceescape }});">
+                            <button type="submit" class="button warning">♻️ {{ t("restore") }}</button>
+                        </form>
                     </td>
                     <td class="mobile-actions" data-label="{{ t('delete') }}">
-                        <button
-                            type="submit"
-                            class="button danger"
-                            formaction="/settings/backup/delete/{{ backup.filename }}"
-                            formmethod="post"
-                            onclick="return confirm('{{ t("delete_backup_confirm") }}');">
-                            🗑️ {{ t("delete") }}
-                        </button>
+                        <form method="post" action="/settings/backup/delete/{{ backup.filename }}"
+                              onsubmit="return confirm({{ t('delete_backup_confirm')|tojson|forceescape }});">
+                            <button type="submit" class="button danger">🗑️ {{ t("delete") }}</button>
+                        </form>
                     </td>
                 </tr>
                 {% endfor %}
             </table>
-        </div>
-        {% endif %}
-
-        {% if backups %}
-        <div style="margin-top:24px;">
-
         </div>
         {% endif %}
 
@@ -522,7 +527,7 @@
             gap:10px;
             flex-wrap:wrap;
         ">
-            <button type="submit" class="button filter">
+            <button type="submit" form="general-settings" class="button filter">
                 💾 {{ t("save") }}
             </button>
 
@@ -530,5 +535,4 @@
                 ← {{ t("back") }}
             </a>
         </div>
-    </form>
 </div>
